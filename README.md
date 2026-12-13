@@ -29,7 +29,7 @@ See [platform architecture and manual commands](Docs/PlatformBootstrap.md) and [
 
 ## Cross-platform native game
 
-[SharedScene](Docs/NativeBuild.md#shared-native-game) runs the same C++ scene, camera, lighting and animated meshes on desktop, Android and iOS. Tap or click the crystal to toggle animation.
+[SharedScene](Docs/NativeBuild.md#shared-native-game) loads the same editor scene, material and native C++ Actor on desktop, Android and iOS. Tap or click the crystal to toggle animation.
 
 ## iOS native build
 

@@ -30,7 +30,7 @@ Platform defaults to the host OS. Matching Windows/Linux x64 and macOS arm64 hos
 ## Shared native game
 
 [SharedScene](../Samples/SharedScene/Source/Runtime/Game/Private/Main.cpp) uses
-one C++ game module and one target on desktop, Android and iOS. Build from the
+one C++ game module and one player target on desktop, Android and iOS. Build from the
 engine root on the corresponding host. For Linux or macOS use `Linux` or `MacOS`
 in the first command. The mobile builds require the shader tools described below.
 
@@ -56,9 +56,25 @@ return to the same session. The crystal should still be paused in the same pose.
 Tap again to restore animation and check both orientations. A new session starts
 with a moving crystal. See [the player lifecycle](PlatformBootstrap.md#shared-player-session).
 
-Mobile packages currently support native reflection, embedded shaders and scenes
-created in C++. The mobile build rejects managed startup and nonempty startup
-scene lists. Runtime asset packaging and signing for iOS devices remain separate work.
+The [scene list](../Samples/SharedScene/ProjectSettings/BuildSettings.yaml) selects
+[Orbit](../Samples/SharedScene/Assets/Orbit.libeasset) by GUID. Open it with the
+game editor target so that the reflected `sample::Crystal` type is available.
+On Windows, run these commands and open `Orbit.libeasset` from the Project tab.
+
+```powershell
+dotnet run --project Source/Tools/BuildTool -- build --project Samples/SharedScene --engine . --target SharedSceneEditor --platform Windows --configuration Development
+& ./Samples/SharedScene/Artifacts/Bin/SharedSceneEditor/Windows/x64/Development/libe.EditorEngine/libe.EditorEngine.exe --project Samples/SharedScene/SharedScene.libeproj
+```
+
+Save the scene and rerun the player package command for each platform. The
+same [cooker](Serialization.md#scene-assets-and-packages) follows asset references
+and compiles scene and material data for all players. The sample uses one shared
+mesh, an Amber material and the built-in Lit shader compiled for each backend.
+An empty scene list still allows `Configure` to populate a fresh scene.
+
+Mobile Engine games can declare additional registered assets under `RuntimeAssets`.
+Loose runtime files, managed startup and Script Actors are unsupported. MobileSmokeApp
+omits Engine and has no game content. iOS device signing remains a separate step.
 
 ## iOS arm64
 
@@ -105,7 +121,7 @@ with Objective-C++, system frameworks and embedded graphics and compute shaders.
 
 `MobileSmokeApp` shares the Android sample's renderer and HLSL. Install the
 [Metal shader tools](Graphics.md#metal-libraries) including DXC and SPIRV-Cross.
-Package a Development `WindowedExecutable` game without runtime assets from the engine root.
+Package a Development `WindowedExecutable` game from the engine root.
 
 ```bash
 # Build, install, launch, capture and remove a temporary iPhone 17 simulator.
@@ -232,8 +248,8 @@ Each package request assembles a fresh APK and reuses current native outputs.
 
 The game keeps a local test key in `Artifacts/Android/debug.keystore` across
 clean builds. Removing it changes the signing identity on the next package.
-These debuggable APKs are for local testing only. Release signing, AABs, runtime
-asset packaging and managed startup remain unsupported.
+These debuggable APKs are for local testing only. Release signing, AABs and
+managed startup remain unsupported. See [SharedScene](#shared-native-game) for game assets.
 
 ## Standalone game packages
 

@@ -12,6 +12,6 @@ public sealed class SharedScene : ModuleRules
         PublicIncludePaths = [],
         PrivateIncludePaths = ["Private"],
         TestPaths = [],
-        PrivateDependencies = ["libe.Engine", "libe.Launch"],
+        PrivateDependencies = context.Target == "SharedScene" ? ["libe.Engine", "libe.Launch"] : ["libe.Engine"],
     };
 }
