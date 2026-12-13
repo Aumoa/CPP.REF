@@ -64,11 +64,11 @@ internal abstract class Installation
             return UnixInstallation.DiscoverAsync(compiler, cancellationToken);
         }
 
-        if (platform == "MacOS" && OperatingSystem.IsMacOS())
+        if (platform is "MacOS" or "iOS" or "iOSSimulator" && OperatingSystem.IsMacOS())
         {
-            return AppleClangInstallation.DiscoverAsync(compiler, cancellationToken);
+            return AppleClangInstallation.DiscoverAsync(platform, compiler, cancellationToken);
         }
 
-        throw new InvalidOperationException("Direct builds require a matching Windows/Linux x64 or MacOS arm64 host.");
+        throw new InvalidOperationException($"No matching toolchain for {platform} on this host. Use a matching Windows/Linux x64 host or an arm64 Mac for Apple targets.");
     }
 }

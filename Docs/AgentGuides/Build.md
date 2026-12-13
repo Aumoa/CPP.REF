@@ -12,6 +12,8 @@
 
 ### Project, Module, and Target Definitions
 
+- For [iOS arm64](../NativeBuild.md#ios-arm64), keep `iOS` and `iOSSimulator` distinct in rules, SDK discovery, Clang arguments and output partitions. Verify both Mach-O platforms with `xcrun vtool -show-build` since architecture alone cannot distinguish them. Use `bash Scripts/RunMobileSmokeIOS.sh` for a console check on an Apple silicon Mac.
+
 - For [Android arm64](../NativeBuild.md#android-arm64), use the native-only MobileSmoke project and the NDK cross-toolchain selected by `NDK_HOME`. Plan generation stays independent of the NDK. Keep unsupported desktop backends out of the selected graph with `UnsupportedPlatforms`. Android Launch has no Engine or ManagedHost dependency. Check for those modules before staging desktop content or generating host entry points. Verify the ELF target and incremental build on the host. Use [MobileSmokeApp](../NativeBuild.md#android-development-apk) for Development APK checks. Keep SDK and JDK discovery specific to packaging and verify alignment and signing before publication. Device execution is a separate check.
 
 - Use `<Name>.libeproj` for both engine and game manifests. The version 3 schema stores project name and Engine/Game ownership. A Game manifest can declare `playerTarget` to select its standalone executable for editor builds and for `package` without an explicit target. The manifest is not an IDE project file.

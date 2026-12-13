@@ -7,6 +7,8 @@ public sealed class RenderCore : ModuleRules
     public override IReadOnlyDictionary<string, string> UnsupportedPlatforms { get; } = new Dictionary<string, string>
     {
         ["Android"] = "libe.RenderCore",
+        ["iOS"] = "libe.RenderCore",
+        ["iOSSimulator"] = "libe.RenderCore",
     };
 
     public override ModuleDefinition Evaluate(BuildContext context) => new()

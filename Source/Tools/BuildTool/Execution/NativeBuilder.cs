@@ -22,16 +22,21 @@ internal static class NativeBuilder
             "Android" => true, // The NDK selects a cross-toolchain for the host.
             "Windows" => OperatingSystem.IsWindows() && RuntimeInformation.OSArchitecture == Architecture.X64,
             "Linux" => OperatingSystem.IsLinux() && RuntimeInformation.OSArchitecture == Architecture.X64,
-            "MacOS" => OperatingSystem.IsMacOS() && RuntimeInformation.OSArchitecture == Architecture.Arm64,
+            "MacOS" or "iOS" or "iOSSimulator" => OperatingSystem.IsMacOS() && RuntimeInformation.OSArchitecture == Architecture.Arm64,
             _ => false,
         };
         if (!hostSupported)
         {
-            throw new InvalidOperationException("Direct builds require a matching Windows/Linux x64 or MacOS arm64 host.");
+            throw new InvalidOperationException($"Cannot build {project.Platform} on this host. Use a matching Windows/Linux x64 host or an arm64 Mac for Apple targets.");
         }
 
         var configuration = project.Configurations.Single(value => value.Name == configurationName);
         var package = operation == "package";
+        if (package && project.Platform is "iOS" or "iOSSimulator")
+        {
+            throw new NotSupportedException("iOS app packaging is not supported. Use build for a native executable.");
+        }
+
         var apk = package && project.Platform == "Android";
         if (apk && (project.Target.OutputKind != TargetOutputKind.WindowedExecutable ||
             project.Target.Type == TargetType.Server || configurationName != BuildConfiguration.Development))
@@ -49,11 +54,11 @@ internal static class NativeBuilder
         {
             throw new InvalidOperationException("package requires a whole standalone game executable in Development or Release.");
         }
-        if (project.Platform != "MacOS" && configuration.Modules.Values.Any(module =>
+        if (project.Platform is not ("MacOS" or "iOS" or "iOSSimulator") && configuration.Modules.Values.Any(module =>
             !module.Definition.Frameworks.IsEmpty || module.Sources.Any(source =>
                 Path.GetExtension(source).Equals(".mm", StringComparison.OrdinalIgnoreCase))))
         {
-            throw new NotSupportedException("Objective-C++ sources and Apple frameworks require a MacOS target.");
+            throw new NotSupportedException("Objective-C++ sources and Apple frameworks require an Apple target.");
         }
 
         if (moduleId is not null && !configuration.Modules.ContainsKey(moduleId))

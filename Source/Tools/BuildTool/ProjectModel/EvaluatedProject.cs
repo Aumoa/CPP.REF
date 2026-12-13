@@ -46,6 +46,7 @@ internal sealed record EvaluatedProject(
     ImmutableArray<TargetDefinition> Targets, string? EngineManifestPath)
 {
     public string? EngineRoot => Path.GetDirectoryName(EngineManifestPath);
+    public bool IsMobile => Platform is "Android" or "iOS" or "iOSSimulator";
     public bool OpensGameProject => Manifest.Owner == ProjectOwner.Game &&
         Target.OutputKind != TargetOutputKind.StaticLibrary &&
         Configurations[0].Modules[Target.EntryModule].Definition.Role == ModuleRole.Editor;
@@ -55,9 +56,9 @@ internal sealed record EvaluatedProject(
         CancellationToken cancellationToken = default, string? enginePath = null)
     {
         if (!((platform is "Windows" or "Linux" && architecture == "x64") ||
-            (platform is "MacOS" or "Android" && architecture == "arm64")))
+            (platform is "MacOS" or "Android" or "iOS" or "iOSSimulator" && architecture == "arm64")))
         {
-            throw new InvalidOperationException("BuildTool supports only Windows/Linux x64 and MacOS/Android arm64.");
+            throw new InvalidOperationException("BuildTool supports only Windows/Linux x64 and MacOS/Android/iOS/iOSSimulator arm64.");
         }
 
         var root = Path.GetDirectoryName(path)!;
@@ -72,6 +73,11 @@ internal sealed record EvaluatedProject(
         var engine = engineRoot is null ? null : ProjectDiscovery.Scan(engineRoot);
         var target = discovery.Targets.SingleOrDefault(t => t.Name == targetName)
             ?? throw new InvalidOperationException($"Unknown target '{targetName}'. Available: {string.Join(", ", discovery.Targets.Select(t => t.Name))}");
+        if (platform is "iOS" or "iOSSimulator" && target.OutputKind == TargetOutputKind.WindowedExecutable)
+        {
+            throw new InvalidOperationException($"{platform} supports only native console executables and static libraries.");
+        }
+
         var targets = discovery.Targets.AddRange(engine?.Targets ?? []);
         var tools = discovery.Tools.AddRange(engine?.Tools ?? []);
         using var rules = await RuleCompiler.LoadAsync(discovery.ModuleFiles, cancellationToken);
@@ -442,12 +448,6 @@ internal sealed record EvaluatedProject(
                 throw new InvalidOperationException($"Server target '{target.Name}' cannot include modules that compile shaders.");
             }
 
-            if (platform == "Android" && (target.ScriptEntryPoint is not null ||
-                selected.Values.Any(module => !module.Definition.Shaders.IsEmpty)))
-            {
-                throw new InvalidOperationException("Android supports native targets without shaders or managed startup.");
-            }
-
             var refreshed = await ReadReflectionAsync(root, selected.Values, cancellationToken);
             foreach (var module in refreshed)
             {
@@ -472,6 +472,12 @@ internal sealed record EvaluatedProject(
         }
 
         var project = new EvaluatedProject(root, path, manifest, target, platform, architecture, configurations.ToImmutable(), tools, targets, enginePath);
+        if (project.IsMobile && (target.ScriptEntryPoint is not null ||
+            project.Configurations.Any(value => value.Modules.Values.Any(module => !module.Definition.Shaders.IsEmpty))))
+        {
+            throw new InvalidOperationException($"{platform} supports native targets without shaders or managed startup.");
+        }
+
         if (target.StartupModule is { } startupModule &&
             (!project.OpensGameProject || !first.TryGetValue(startupModule, out var startup) ||
                 startup.IsThirdParty || startup.Owner != ProjectOwner.Game))
@@ -499,9 +505,9 @@ internal sealed record EvaluatedProject(
         }
 
         var managedIds = ManagedProjectModel.Create(project, project.Configurations[0]).Select(pair => pair.Module.Id).ToArray();
-        if (platform == "Android" && managedIds.Length != 0)
+        if (project.IsMobile && managedIds.Length != 0)
         {
-            throw new InvalidOperationException("Android does not support managed module pairs yet.");
+            throw new InvalidOperationException($"{platform} does not support managed module pairs yet.");
         }
 
         if (project.Configurations.Skip(1).Any(configuration =>

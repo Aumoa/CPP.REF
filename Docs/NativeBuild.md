@@ -27,6 +27,49 @@ Platform defaults to the host OS. Matching Windows/Linux x64 and macOS arm64 hos
 
 `--module` selects a module in the chosen target graph and its dependency closure. It does not change the target context passed to rules. A full build selects the target entry and additional module closures. Clean and rebuild normally clear the target/platform/architecture/configuration output partition. For an independently linked Windows game DLL, `--module` limits the operation to game module inputs and intermediate outputs. Clean can remove outputs without discovering a compiler, but currently requires valid project definitions. Each configuration has independent outputs and action state. Changing the compiler invalidates actions in the same partition.
 
+## iOS arm64
+
+Use `--platform iOSSimulator` for the simulator and `--platform iOS` for the device SDK.
+Both default to arm64. Each platform has separate plans, compile commands,
+intermediates and binaries. Plan generation works without Xcode. Builds and VS Code
+generation require an Apple silicon Mac with Xcode and the .NET 11 SDK.
+
+To run [MobileSmoke](../Samples/MobileSmoke/MobileSmoke.libeproj), install an iOS Simulator
+runtime in Xcode and use either command from the engine root.
+
+```bash
+# Build Development, run on a temporary iPhone 17 and remove the simulator.
+bash Scripts/RunMobileSmokeIOS.sh
+
+# Reuse an already running simulator without changing its boot state.
+bash Scripts/RunMobileSmokeIOS.sh Debug booted
+```
+
+The second argument also accepts a booted simulator UDID from
+`xcrun simctl list devices booted`. The script copies the binary to a private temporary
+directory before `xcrun simctl spawn` because the loader can block on paths under
+Documents over SSH. The console sample checks platform flags at compile time, then
+runs Core string formatting and trimming. Expect `MobileSmoke passed` and exit code zero.
+
+For direct builds, use these commands with .NET 11 on PATH.
+
+```bash
+game=(--project Samples/MobileSmoke --engine . --target MobileSmoke)
+dotnet run --project Source/Tools/BuildTool -- generate "${game[@]}" --platform iOSSimulator --ide vscode
+for platform in iOSSimulator iOS; do
+    dotnet run --project Source/Tools/BuildTool -- build "${game[@]}" --platform "$platform"
+    xcrun vtool -show-build "Samples/MobileSmoke/Artifacts/Bin/MobileSmoke/$platform/arm64/Development/MobileSmoke.Game/MobileSmoke.Game"
+done
+```
+
+Apple Clang uses the SDK from `xcrun` and a minimum deployment target of iOS 17.0.
+The Mach-O platform must be `IOSSIMULATOR` for `iphonesimulator` and `IOS` for
+`iphoneos`. VS Code emits build tasks and compile commands without a host launch.
+BuildTool supports native static libraries and console executables, including
+Objective-C++ and system frameworks. Windowed apps, shaders, managed startup,
+app bundles, signing and device installation remain unsupported. The device build
+checks compilation and linking only.
+
 ## Android arm64
 
 [MobileSmoke](../Samples/MobileSmoke/MobileSmoke.libeproj) is a small Game project
@@ -449,7 +492,7 @@ Include-search file membership is fingerprinted conservatively across selected i
 
 Action state is deleted before execution and published atomically only after successful output/dependency hashing. Failed or cancelled actions cannot make partial output current. A successful independent action may still be reused after another action fails. Archives are recreated from the current object list, so removed source members cannot survive an ar update. Missing/corrupt cache state triggers work instead of being authoritative.
 
-Source/rule/toolchain changes during a running build are currently unsupported; finish editing before starting the build. There is no PCH, unity build, C++ language module/header-unit scheduler, general HeaderTool/generated-header task graph, shared-library pipeline, remote cache/execution or installer creation. MSVC dependency reports containing module/header-unit imports are explicitly rejected. Apple Clang compiles Objective-C++ on macOS and links declared SDK frameworks; macOS outputs are bare Mach-O executables, not .app bundles. iOS execution support is not implemented.
+Source/rule/toolchain changes during a running build are currently unsupported; finish editing before starting the build. There is no PCH, unity build, C++ language module/header-unit scheduler, general HeaderTool/generated-header task graph, shared-library pipeline, remote cache/execution or installer creation. MSVC dependency reports containing module/header-unit imports are explicitly rejected. Apple Clang compiles Objective-C++ and links declared SDK frameworks. Apple executable outputs are bare Mach-O binaries. See [iOS arm64](#ios-arm64) for simulator execution.
 
 ## Validation
 

@@ -12,6 +12,11 @@
 
 static_assert(PLATFORM_ANDROID == LIBE_EXPECT_ANDROID);
 static_assert(!PLATFORM_ANDROID || (!PLATFORM_LINUX && sizeof(void*) == 8));
+static_assert(PLATFORM_IOS == LIBE_EXPECT_IOS);
+#if PLATFORM_IOS
+static_assert(!PLATFORM_MACOS && sizeof(void*) == 8);
+static_assert(TARGET_OS_SIMULATOR == LIBE_EXPECT_SIMULATOR);
+#endif
 
 namespace
 {

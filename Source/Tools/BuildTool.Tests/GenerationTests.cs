@@ -551,10 +551,14 @@ public sealed class GenerationTests
         fixture.Manifest["typo"] = true;
         (await fixture.GenerateAsync()).AssertFailure("typo");
         fixture.Manifest.Remove("typo");
-        (await fixture.GenerateAsync("Test", "--platform", "Android", "--architecture", "x64")).AssertFailure("arm64");
-        (await fixture.GenerateAsync("Test", "--platform", "Android")).AssertSuccess();
-        Assert.True(File.Exists(Path.Combine(fixture.Root, "Artifacts", "Projects", "Test",
-            "Android", "arm64", "Debug", "build-plan.json")));
+        foreach (var platform in new[] { "Android", "iOS", "iOSSimulator" })
+        {
+            (await fixture.GenerateAsync("Test", "--platform", platform, "--architecture", "x64")).AssertFailure("arm64");
+            (await fixture.GenerateAsync("Test", "--platform", platform)).AssertSuccess();
+            Assert.True(File.Exists(Path.Combine(fixture.Root, "Artifacts", "Projects", "Test",
+                platform, "arm64", "Debug", "build-plan.json")));
+        }
+
         fixture.Targets["Targets/Test.Target.json"]["entryModule"] = "test.Unknown";
         (await fixture.GenerateAsync()).AssertFailure("Unknown target entry");
     }

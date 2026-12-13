@@ -76,7 +76,7 @@ internal static class VisualStudioCodeGenerator
         }
 
         var launches = new List<object>();
-        if (project.Platform != "Android" && project.Target.OutputKind != TargetOutputKind.StaticLibrary)
+        if (!project.IsMobile && project.Target.OutputKind != TargetOutputKind.StaticLibrary)
         {
             var executable = Path.Combine(project.Root, "Artifacts", "Bin", partition,
                 project.Target.EntryModule, installation.BinaryName(project.Target.EntryModule, true));
@@ -97,7 +97,7 @@ internal static class VisualStudioCodeGenerator
             "llvm-vs-code-extensions.vscode-clangd",
             "ms-dotnettools.csharp",
         };
-        if (project.Platform != "Android")
+        if (!project.IsMobile)
         {
             extensions.Add(project.Platform == "Windows" ? "ms-vscode.cpptools" : "vadimcn.vscode-lldb");
         }

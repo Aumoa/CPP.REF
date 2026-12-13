@@ -7,6 +7,8 @@ public sealed class Engine : ModuleRules
     public override IReadOnlyDictionary<string, string> UnsupportedPlatforms { get; } = new Dictionary<string, string>
     {
         ["Android"] = "libe.Engine",
+        ["iOS"] = "libe.Engine",
+        ["iOSSimulator"] = "libe.Engine",
     };
 
     public override ModuleDefinition Evaluate(BuildContext context) => new()

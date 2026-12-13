@@ -9,6 +9,7 @@ public sealed class PhysX : ThirdPartyRules
     {
         ["Android"] = "ThirdParty.PhysX",
         ["iOS"] = "ThirdParty.PhysX",
+        ["iOSSimulator"] = "ThirdParty.PhysX",
     };
 
     public override ThirdPartyDefinition EvaluateThirdParty(BuildContext context)
