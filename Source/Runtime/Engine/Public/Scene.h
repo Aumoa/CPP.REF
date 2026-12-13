@@ -21,6 +21,7 @@
 namespace libe
 {
     class AssetRegistry;
+    class SceneSimulation;
     class Material;
     class StaticMesh;
 
@@ -84,6 +85,9 @@ namespace libe
 
         void BeginPlay();
         void EndPlay() noexcept;
+
+        // Borrow the optional backend on the owner thread until this play session ends.
+        SceneSimulation* GetSimulation() noexcept;
         void DispatchPointerPressed(const Vector3f& nearPoint, const Vector3f& farPoint);
 
         LIBEFUNCTION()

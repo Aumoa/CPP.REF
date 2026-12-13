@@ -8,7 +8,8 @@ The GitHub source tarball SHA-256 is
 
 The checked-in source lists come from the upstream CPU-only static CMake
 configuration for Windows and Linux. They include the core simulation libraries
-and their dependencies with CUDA, PVD and OmniPVD disabled. macOS uses the Unix
+and their dependencies with CUDA, PVD and OmniPVD disabled. The upstream
+PhysXCooking entry points expose the existing triangle mesh cooker to Physics. macOS uses the Unix
 source list and the SDK's Apple platform branches. BuildTool compiles the listed
 sources directly with each target's regular compiler. `SDK/include/PxConfig.h`
 is the local counterpart of the upstream generated header. Compile definitions

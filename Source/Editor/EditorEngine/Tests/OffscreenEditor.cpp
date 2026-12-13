@@ -65,6 +65,10 @@
 
 extern "C" const libe::NativeObjectApi* LibeGetObjectBindingApi() noexcept;
 
+#if LIBE_TEST_PIE_PHYSICS
+void VerifyPhysicsQueries();
+#endif
+
 namespace
 {
     using namespace libe;
@@ -4704,6 +4708,9 @@ namespace
             box->GetTransform().Position[0] = 1.0f;
             box->GetTransform().Rotation = Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), -0.35f);
 
+#if LIBE_TEST_PIE_PHYSICS
+            VerifyPhysicsQueries();
+#endif
             VerifyPlayInEditor(engine, *scene, box);
             VerifyShadows(engine, *scene, *camera, *box, *light);
             VerifyLighting(engine, *light);

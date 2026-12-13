@@ -16,6 +16,7 @@ public sealed class Physics : ModuleRules
         Role = ModuleRole.Runtime,
         PublicIncludePaths = ["Public"],
         PrivateIncludePaths = ["Private"],
+        TestPaths = ["Tests"],
         PublicDependencies = ["libe.Engine"],
         PrivateDependencies = ["ThirdParty.PhysX"],
         GenerateReflection = true,

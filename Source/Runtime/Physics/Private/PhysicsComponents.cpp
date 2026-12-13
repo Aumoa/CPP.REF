@@ -20,6 +20,16 @@ namespace libe
         m_size = size;
     }
 
+    uint32_t BoxColliderComponent::GetCollisionLayers() const noexcept
+    {
+        return m_collisionLayers;
+    }
+
+    void BoxColliderComponent::SetCollisionLayers(uint32_t layers) noexcept
+    {
+        m_collisionLayers = layers;
+    }
+
     float RigidBodyComponent::GetMass() const noexcept
     {
         return m_mass;
