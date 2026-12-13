@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <limits>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -94,6 +95,7 @@ namespace libe
             return view.AnimationPreviewSeconds.has_value();
         });
         const float previewSeconds = previewView == views.end() ? 0.0f : *previewView->AnimationPreviewSeconds;
+        const double sceneSeconds = previewView == views.end() ? scene.GetPlayTimeSeconds() : previewSeconds;
         frame.Light = FindDirectionalLight(scene);
         uint32_t nextFaceShadowGroup = 0;
         std::vector<std::pair<const StaticMeshComponent*, std::size_t>> receiverIndices;
@@ -214,9 +216,16 @@ namespace libe
                             .CastsFaceShadow = shader->CastsFaceShadow(),
                             .ReceivesFaceShadow = shader->ReceivesFaceShadow(),
                         };
+                        const auto properties = shader->GetProperties();
+                        if (const auto& clock = shader->GetSceneTimeBinding(); clock && sceneSeconds != 0.0)
+                        {
+                            const float scale = clock->ScaleSlot ? surface->Values[*clock->ScaleSlot][0] : 1.0f;
+                            auto& seconds = surface->Values[clock->TimeSlot][0];
+                            constexpr double kMaxSeconds = std::numeric_limits<float>::max();
+                            seconds = static_cast<float>(std::clamp(sceneSeconds * scale + seconds, -kMaxSeconds, kMaxSeconds));
+                        }
                         if (previewSeconds != 0.0f)
                         {
-                            const auto properties = shader->GetProperties();
                             for (std::size_t slot = 0; slot < properties.size(); ++slot)
                             {
                                 if (properties[slot].UsesAnimationPreviewTime)
@@ -228,7 +237,6 @@ namespace libe
                         if (shader->HasExplicitVertexOffsetProperties())
                         {
                             auto& offsets = surface->VertexOffsetValues.emplace();
-                            const auto properties = shader->GetProperties();
                             for (std::size_t slot = 0; slot < properties.size(); ++slot)
                             {
                                 if (properties[slot].AffectsVertexOffset)

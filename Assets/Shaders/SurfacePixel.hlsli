@@ -4,7 +4,8 @@
 struct SurfaceDrawConstants
 {
     float4 Geometry[6];
-    uint MaterialRow;
+    float4 SceneMaterialAndLight;
+    float4 SceneRadiance;
 };
 
 LIBE_PUSH_CONSTANT(SurfaceDrawConstants, SurfaceDraw, 0);
@@ -31,8 +32,10 @@ float4 TranslucentPixel(VertexOutput input) : SV_Target0
     SetSceneCoordinates(surfaceInput, input.Position,
         float3(SurfaceDraw.Geometry[0].w, SurfaceDraw.Geometry[1].w, SurfaceDraw.Geometry[2].w),
         SurfaceDraw.Geometry[4], SurfaceDraw.Geometry[5]);
+    surfaceInput.LightDirection = SurfaceDraw.SceneMaterialAndLight.yzw;
+    surfaceInput.LightRadiance = SurfaceDraw.SceneRadiance.xyz;
 #endif
-    const MaterialParameters material = ReadMaterialParameters(SurfaceDraw.MaterialRow);
+    const MaterialParameters material = ReadMaterialParameters(asuint(SurfaceDraw.SceneMaterialAndLight.x));
     float4 color = LIBE_SURFACE_ENTRY(surfaceInput, material);
 #if LIBE_SURFACE_BASE_COLOR_TEXTURE
     const float2 imageUv = float2(input.Uv.x, 1.0 - input.Uv.y);
@@ -48,7 +51,7 @@ float4 TranslucentPixel(VertexOutput input) : SV_Target0
 float4 GBufferPixel(VertexOutput input) : SV_Target0
 {
     const SurfaceInput surfaceInput = MakeSurfaceInput(NormalizeSurfaceNormal(input.Normal), input.Uv);
-    const MaterialParameters material = ReadMaterialParameters(SurfaceDraw.MaterialRow);
+    const MaterialParameters material = ReadMaterialParameters(asuint(SurfaceDraw.SceneMaterialAndLight.x));
     SurfaceOutput surface = LIBE_SURFACE_ENTRY(surfaceInput, material);
 #if LIBE_SURFACE_BASE_COLOR_TEXTURE
     const float2 imageUv = float2(input.Uv.x, 1.0 - input.Uv.y);

@@ -329,6 +329,11 @@ namespace libe
             {
                 constants[kGeometryConstants] = std::bit_cast<float>(draw.MaterialRow);
             }
+            if (samplesScene)
+            {
+                std::copy_n(camera->begin() + 16, 3, constants.begin() + 25);
+                std::copy_n(camera->begin() + 20, 3, constants.begin() + 28);
+            }
 
             std::shared_ptr<RhiRayTransparencyInputs> receiver;
             if (draw.RayColors)
@@ -344,7 +349,7 @@ namespace libe
             {
                 .Pipeline = draw.Pipeline,
                 .Constants = constants,
-                .ConstantCount = draw.RayColors ? static_cast<uint32_t>(constants.size()) :
+                .ConstantCount = samplesScene ? static_cast<uint32_t>(constants.size()) :
                     kGeometryConstants + static_cast<uint32_t>(draw.Surface != nullptr),
                 .VertexCount = draw.VertexCount,
                 .Viewport = view.Viewport,

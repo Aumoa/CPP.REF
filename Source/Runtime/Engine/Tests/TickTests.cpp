@@ -143,6 +143,18 @@ int main()
         }
 
         Require(invalidRejected, "Invalid delta time is rejected.");
+
+        Require(scene.GetPlayTimeSeconds() == 0.0, "Edit ticks leave the play clock at zero.");
+        scene.BeginPlay();
+        scene.Tick(0.25f);
+        scene.Tick(0.5f);
+        Require(scene.GetPlayTimeSeconds() == 0.75, "Play time advances with simulation even in an empty scene.");
+        scene.EndPlay();
+        Require(scene.GetPlayTimeSeconds() == 0.0, "Ending Play clears its clock.");
+        scene.BeginPlay();
+        scene.Tick(0.125f);
+        Require(scene.GetPlayTimeSeconds() == 0.125, "Each Play starts a fresh clock.");
+        scene.EndPlay();
         std::cout << "Tick checks passed.\n";
         return 0;
     }

@@ -22,6 +22,8 @@ struct SurfaceInput
     float3 DepthProjection;
     float3 SceneRight;
     float3 SceneUp;
+    float3 LightDirection;
+    float3 LightRadiance;
     uint ReflectionsEnabled;
 };
 

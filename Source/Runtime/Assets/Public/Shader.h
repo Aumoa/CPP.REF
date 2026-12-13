@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 #include "Shader.generated.h"
@@ -23,6 +24,14 @@ namespace libe
         bool UsesAnimationPreviewTime = false;
         bool IsColor = false;
         bool AffectsVertexOffset = false;
+        bool UsesSceneTime = false;
+        bool IsSceneTimeScale = false;
+    };
+
+    struct SurfaceSceneTimeBinding
+    {
+        std::size_t TimeSlot;
+        std::optional<std::size_t> ScaleSlot;
     };
 
 #if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
@@ -52,6 +61,7 @@ namespace libe
         bool ReceivesFaceShadow() const noexcept;
         std::string_view GetName() const noexcept;
         std::span<const SurfaceProperty> GetProperties() const noexcept;
+        const std::optional<SurfaceSceneTimeBinding>& GetSceneTimeBinding() const noexcept;
         bool HasExplicitVertexOffsetProperties() const noexcept;
         std::span<const std::byte> GetPixelShader() const noexcept;
         const std::shared_ptr<const std::vector<std::byte>>& GetVertexShaderData() const noexcept;
@@ -61,6 +71,7 @@ namespace libe
     private:
         std::string m_name;
         std::vector<SurfaceProperty> m_properties;
+        std::optional<SurfaceSceneTimeBinding> m_sceneTimeBinding;
         std::shared_ptr<const std::vector<std::byte>> m_pixelShader;
         std::shared_ptr<const std::vector<std::byte>> m_vertexShader;
         std::shared_ptr<const std::vector<std::byte>> m_deformationShader;

@@ -85,6 +85,8 @@ namespace libe
 
         void BeginPlay();
         void EndPlay() noexcept;
+        // Counts simulation deltas from BeginPlay and returns zero outside Play.
+        double GetPlayTimeSeconds() const noexcept;
 
         // Borrow the optional backend on the owner thread until this play session ends.
         SceneSimulation* GetSimulation() noexcept;

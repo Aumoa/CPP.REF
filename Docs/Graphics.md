@@ -467,6 +467,73 @@ hit. The ray path groups layers with the same mesh, transform and skin pose,
 blends each group in raster submission order, then composites up to 16 separate
 overlay hits by depth. The overlay mask is visible only to reflection rays.
 
+#### Water materials
+
+Apply **Engine Assets → Materials → Water** to a flat, subdivided surface
+mesh with UV0. For per-waterbody settings, create an editable Material in the
+game's Assets and choose the built-in `libe/Water` Shader. The built-in Material
+uses the same schema and defaults. A mesh regenerated during gameplay can keep
+the material and the same UV mapping.
+
+Use a horizontal XZ surface with +Y up, U increasing along +X and V along
++Z. A mesh may be translated or scaled along X and Z. Set `WaterUvScale` to
+the corresponding **world lengths** spanned by one UV unit and keep the
+actor's Y scale at one so wave heights match those units. Provide enough
+subdivisions for the shortest enabled swell. The shader evaluates its water
+coordinates as `(UV0 - WaterUvOrigin) * WaterUvScale`. Use a common origin
+and mapping on adjacent meshes that should move together.
+
+| Property | Meaning |
+| --- | --- |
+| `Swell1`, `Swell2`, `Swell3` | Amplitude, wavelength, heading in degrees from +X toward +Z, and signed speed in length units per second. Zero amplitude disables one wave. |
+| `SwellDisplacementScale`, `RippleStrength` | Nonnegative multipliers. Set swell scale to zero for a flat surface and use the ripple multiplier to control shading. |
+| `SuppressionMin`, `SuppressionMax`, `SuppressionFadeWidth` | A rectangle in water coordinates and the distance outside it over which swell strength returns to normal. Use a positive width and nonempty rectangle to enable suppression. Ripples continue inside. |
+| `ShallowTint`, `DeepTint`, `ColorTransitionDepth` | Linear RGB scatter colors and the vertical depth at which water reaches the deep color. |
+| `AbsorptionRgb` | RGB absorption coefficients in inverse world-length units. Transmission follows exponential decay with the path through the water. |
+| `roughness`, `RefractionStrength` | Standard Material roughness and the multiplier for refractive offset. Use zero refraction for a direct view through the surface. |
+| `CausticsStrength`, `CausticsDepth` | Multiplier and maximum vertical depth for the projected light pattern. The scene directional light illuminates the pattern. |
+| `FoamColor`, `FoamStrength`, `FoamWidth` | Linear RGB with alpha, a coverage multiplier in [0, 1], and the radius of a search on the water surface in world units. Strength changes coverage within the footprint. Zero strength or width turns off the effect. |
+| `TimeScale`, `PhaseOffsetSeconds` | Playback rate and an additive offset in seconds. Set rate to zero to hold the specified phase for comparisons. |
+
+The material uses the current directional light, sky and Reflection setting.
+Raster and camera ray transparency use the same displaced surface with the
+existing raster fallback. The refraction and contact-foam lookup use the
+opaque snapshot. The footprint search projects onto that image so resolution,
+silhouette occlusion and grazing angles can affect the visible width and
+coverage. A wide footprint can follow the projected silhouette of overhanging
+geometry. Tune foam with the intended viewing angles and target resolution.
+
+A calm lake Material at four world units per UV can use these values.
+
+```yaml
+version: 1
+shader: "a21a54d8-64f2-41d6-8cba-56563143f394"
+roughness: 0.18
+properties:
+  WaterUvScale: [4, 4]
+  Swell1: [0.012, 2.8, 25, 0.4]
+  Swell2: [0, 1, 0, 0]
+  RippleStrength: 0.6
+  DeepTint: [0.022, 0.11, 0.13, 1]
+  FoamStrength: 0
+```
+
+A four-unit pool Material can use the same Shader.
+
+```yaml
+version: 1
+shader: "a21a54d8-64f2-41d6-8cba-56563143f394"
+roughness: 0.14
+properties:
+  WaterUvScale: [4, 4]
+  SwellDisplacementScale: 0
+  RippleStrength: 0.4
+  AbsorptionRgb: [0.36, 0.20, 0.14]
+  RefractionStrength: 0.55
+  CausticsStrength: 0.2
+  FoamStrength: 0
+```
+
 #### Opaque scene overlays
 
 Use the `OpaqueSceneOverlay` domain for a mesh-bounded effect that reads
@@ -906,8 +973,26 @@ Bind a Shader's existing `Float` property to the preview clock by adding
 is the property name. Rebuild the target and reopen the editor. Preview
 seconds add to the authored value in the captured frame. Raster shading,
 ray hits, and vertex deformation all read the same result. The editor scene
-and its materials retain their authored values. Play In Editor and packaged
-games use their ordinary material values and game ticks.
+and its materials retain their authored values. This legacy binding adds time
+during Scene View preview. During Play, the same property retains its
+ordinary material value.
+
+For an authored Shader that should run on both clocks, declare
+`"sceneTime": { "property": "PhaseOffsetSeconds", "scaleProperty": "TimeScale" }`.
+Both names refer to distinct Float properties. Omit `scaleProperty` to use
+a scale of one. Keep those fields separate from a legacy preview binding.
+The captured value of `property` is the authored offset plus the selected
+clock's seconds multiplied by the authored scale. A shader sees the captured
+time when it reads the property. Editing or saving the Material still uses
+the original offset and scale. Include the time property in
+`vertexOffsetProperties` when displacement reads it.
+
+The Play clock starts with each `Scene::BeginPlay`, advances with that scene's
+simulation ticks even in the absence of ticking Actors, and clears on
+`Scene::EndPlay`. Rendering the same scene state again holds the phase.
+The Scene View preview clock controls the edit render and holds its last
+value when preview is toggled off. The frame shares the evaluated material
+block between raster, RT shading and geometry deformation.
 
 ## Image decoding and texture upload
 
