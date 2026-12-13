@@ -1,12 +1,11 @@
 #include "Log.h"
+#include "LogFile.h"
 #include "Internal/LogHistory.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <deque>
-#include <fstream>
 #include <mutex>
-#include <random>
 
 namespace libe
 {
@@ -20,7 +19,7 @@ namespace libe
         {
             std::mutex Mutex;
             std::deque<LogEntry> Entries;
-            std::ofstream File;
+            detail::LogFile File;
             uint64_t Sequence = 0;
         };
 
@@ -77,7 +76,7 @@ namespace libe
             }
         }
 
-        void WriteLine(std::ofstream& file, const LogEntry& entry)
+        void WriteLine(detail::LogFile& file, const LogEntry& entry)
         {
             constexpr const char* kLevels[] =
             {
@@ -90,13 +89,7 @@ namespace libe
             line += "] ";
             AppendText(line, entry.Message);
             line += '\n';
-            file.write(line.data(), static_cast<std::streamsize>(line.size()));
-            file.flush();
-            if (!file)
-            {
-                file.close();
-                std::fputs("Could not write the application log.\n", stderr);
-            }
+            file.Append(line);
         }
 
         void Write(LogLevel level, std::u16string_view message, std::u16string_view category) noexcept
@@ -122,7 +115,7 @@ namespace libe
                 {
                     log.Entries.pop_front();
                 }
-                if (log.File.is_open())
+                if (log.File.IsOpen())
                 {
                     WriteLine(log.File, log.Entries.back());
                 }
@@ -196,34 +189,19 @@ namespace libe
     {
         try
         {
-            using namespace std::chrono;
             auto& log = GetLog();
             const std::lock_guard lock(log.Mutex);
-            const auto now = floor<milliseconds>(system_clock::now());
-            const auto day = floor<days>(now);
-            const year_month_day date(day);
-            const hh_mm_ss time(now - day);
-            auto name = executable.stem();
-            name += fmt::format("-{:04}{:02}{:02}-{:02}{:02}{:02}-{:08x}.log",
-                int(date.year()), unsigned(date.month()), unsigned(date.day()), time.hours().count(),
-                time.minutes().count(), time.seconds().count(), std::random_device{}());
-            const auto open = [&](const std::filesystem::path& directory)
-            {
-                std::error_code error;
-                std::filesystem::create_directories(directory, error);
-                if (!error)
-                {
-                    log.File.open(directory / name, std::ios::binary | std::ios::app);
-                }
-                return log.File.is_open();
-            };
-            if (!open(executable.parent_path() / "Logs") && !open(std::filesystem::temp_directory_path() / "libe" / "Logs"))
+            if (!log.File.Open(executable))
             {
                 std::fputs("Could not open the application log.\n", stderr);
                 return;
             }
             for (const auto& entry : log.Entries)
             {
+                if (!log.File.IsOpen())
+                {
+                    break;
+                }
                 WriteLine(log.File, entry);
             }
         }
