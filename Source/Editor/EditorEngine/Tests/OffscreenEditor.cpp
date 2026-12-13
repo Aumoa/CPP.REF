@@ -1909,6 +1909,11 @@ namespace
         {
             for (std::size_t index = 0; index < kGpuPassCount; ++index)
             {
+                // Geometry and ray-scene work depends on cache residency. The deformation probe checks it.
+                if (index >= GpuPassIndex(RhiGpuPass::Deformation) && index <= GpuPassIndex(RhiGpuPass::RaySurfaceCopy))
+                {
+                    continue;
+                }
                 if (index == GpuPassIndex(RhiGpuPass::Transparency))
                 {
                     Require(!timings.Milliseconds[index], "An opaque-only frame reported transparency work.");
@@ -4427,6 +4432,15 @@ namespace
                 const auto greenFirst = render();
                 stop->SetActive(true);
                 const auto occluded = render();
+                // A same-size replacement must invalidate the static table and the TLAS immediately.
+                auto edited = *quad->GetData();
+                for (auto& position : edited.Positions)
+                {
+                    position[1] += 5.0f;
+                }
+                stopMesh->SetMesh(MakeShared<StaticMesh>(std::move(edited)));
+                const auto excavated = render();
+                stopMesh->SetMesh(quad);
                 stop->SetActive(false);
                 settings.Transparency = TransparencyMethod::Rasterized;
                 const auto fallback = render();
@@ -4443,6 +4457,8 @@ namespace
                         std::abs(redPixel[2] - 137) <= 2 && greenPixel[0] == redPixel[1] &&
                         greenPixel[1] == redPixel[0] && greenPixel[2] == redPixel[2],
                         "Secondary rays lost the updated offscreen intersection order, hit color, or opaque backdrop.");
+                    Require(sample(excavated, x, 48) == greenPixel,
+                        "The replaced opaque mesh still occluded the secondary ray for one frame.");
                     Require(sample(occluded, x, 48) == opaqueBlue && sample(fallback, x, 48) == opaqueBlue,
                         "Secondary hits were not bounded by opaque depth or leaked into the raster path.");
                 }
@@ -4526,9 +4542,40 @@ namespace
                 second->SetSurface(offsetShader, offsetValues(-direction, 1.0f, -1.0f, greenColor), {});
                 return render();
             };
+            const auto& profiler = renderer.GetGpuProfiler();
+            profiler->SetEnabled(true);
             const auto crossed = cross(1.0f);
+            const auto initial = profiler->Read();
             const auto swapped = cross(-1.0f);
+            const auto moving = profiler->Read();
             Require(swapped == render(), "An unchanged deformation changed the cached ray intersections.");
+            const auto paused = profiler->Read();
+            profiler->SetEnabled(false);
+            if (PLATFORM_WINDOWS)
+            {
+                Require(initial.SampleNumber > 0 && moving.SampleNumber > initial.SampleNumber &&
+                    paused.SampleNumber > moving.SampleNumber &&
+                    initial.RaySurfaceUploadBytes > moving.RaySurfaceUploadBytes &&
+                    moving.RaySurfaceUploadBytes > 0 && paused.RaySurfaceUploadBytes == 0,
+                    "Ray surface uploads must omit resident UVs and skip unchanged geometry.");
+                for (const auto pass : {RhiGpuPass::Deformation, RhiGpuPass::BottomLevel,
+                    RhiGpuPass::TopLevel, RhiGpuPass::RaySurfaceCopy})
+                {
+                    const auto& time = moving.Milliseconds[GpuPassIndex(pass)];
+                    Require(time && std::isfinite(*time) && *time >= 0 && !paused.Milliseconds[GpuPassIndex(pass)],
+                        "A D3D12 geometry pass was missing or repeated on a cached frame.");
+                }
+                for (const auto pass : {RhiCpuPass::Encode, RhiCpuPass::RaySurfaceBuild,
+                    RhiCpuPass::RaySurfaceUpload, RhiCpuPass::Submit, RhiCpuPass::FenceWait})
+                {
+                    const auto& time = moving.CpuMilliseconds[CpuPassIndex(pass)];
+                    Require(time && std::isfinite(*time) && *time >= 0, "Missing D3D12 CPU timings.");
+                }
+                Require(!paused.CpuMilliseconds[CpuPassIndex(RhiCpuPass::RaySurfaceBuild)] &&
+                    !paused.CpuMilliseconds[CpuPassIndex(RhiCpuPass::RaySurfaceUpload)] &&
+                    !paused.CpuMilliseconds[CpuPassIndex(RhiCpuPass::Present)],
+                    "A cached offscreen frame should skip ray surface work and Present.");
+            }
             for (const auto& view : views)
             {
                 const auto x = view.View.GetViewport().X + 48;

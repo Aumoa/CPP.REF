@@ -22,7 +22,7 @@ namespace libe
 
     private:
         std::shared_ptr<RhiGpuProfiler> m_profiler;
-        std::array<SharedPtr<TextBlock>, kGpuPassCount> m_values;
+        std::array<SharedPtr<TextBlock>, kGpuPassCount + kCpuPassCount> m_values;
         SharedPtr<TextBlock> m_status;
         std::chrono::steady_clock::time_point m_nextRefresh{};
         bool m_isOpen = false;

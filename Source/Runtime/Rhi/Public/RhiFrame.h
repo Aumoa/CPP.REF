@@ -98,10 +98,15 @@ namespace libe
         std::vector<RhiRaySurfaceRow> Rows;
         std::vector<RhiRayNormalCopy> SkinNormals;
         uint32_t RowCount;
+        bool ReusesStaticRows = false;
     };
 
-    // Upload the headers, UVs and static normals. The frame encoder copies skinned normals.
     RhiRaySurfaceTable BuildRaySurfaceTable(std::span<const RhiRayInstance> instances);
+
+    // If resident describes the destination's completed table and its layout matches,
+    // Rows only contains the mutable prefix. GPU-generated normals still need copying.
+    RhiRaySurfaceTable BuildRaySurfaceUpdate(std::span<const RhiRayInstance> instances,
+        std::span<const RhiRayInstance> resident);
 
     struct RhiSkinningJob
     {

@@ -12,6 +12,12 @@ namespace libe
 {
     RhiRaySurfaceTable BuildRaySurfaceTable(std::span<const RhiRayInstance> instances)
     {
+        return BuildRaySurfaceUpdate(instances, {});
+    }
+
+    RhiRaySurfaceTable BuildRaySurfaceUpdate(std::span<const RhiRayInstance> instances,
+        std::span<const RhiRayInstance> resident)
+    {
         // HLSL uses exactly representable numeric offsets in the fourth matrix component.
         constexpr uint32_t kMaxRows = 1u << 24;
         constexpr std::size_t kRowsPerInstance = 6;
@@ -21,11 +27,32 @@ namespace libe
             throw std::length_error("Too many ray instances.");
         }
 
+        // Keep the headers and overlay records contiguous so a pose, material or
+        // transform change never requires re-uploading the immutable mesh arrays.
+        const auto headerRows = instances.size() * kRowsPerInstance;
+        auto prefixRows = headerRows;
+        for (const auto& instance : instances)
+        {
+            if (instance.OverlayLayers.size() > (kMaxRows - prefixRows) / kRowsPerOverlayLayer)
+            {
+                throw std::length_error("Ray surface table exceeds its addressable size.");
+            }
+            prefixRows += instance.OverlayLayers.size() * kRowsPerOverlayLayer;
+        }
+
+        const bool reuse = !resident.empty() && std::ranges::equal(instances, resident,
+            [](const RhiRayInstance& a, const RhiRayInstance& b)
+            {
+                return a.Geometry == b.Geometry && a.SkinVertexCount == b.SkinVertexCount &&
+                    a.VertexNormals == b.VertexNormals && a.VertexUvs == b.VertexUvs &&
+                    a.OverlayLayers.size() == b.OverlayLayers.size();
+            });
         RhiRaySurfaceTable table
         {
-            .Rows = std::vector<RhiRaySurfaceRow>(instances.size() * kRowsPerInstance),
+            .Rows = std::vector<RhiRaySurfaceRow>(prefixRows),
             .SkinNormals = {},
-            .RowCount = 0,
+            .RowCount = static_cast<uint32_t>(prefixRows),
+            .ReusesStaticRows = reuse,
         };
         std::unordered_map<const std::vector<RhiRaySurfaceRow>*, uint32_t> staticOffsets;
         const auto addRows = [&](const std::shared_ptr<const std::vector<RhiRaySurfaceRow>>& rows)
@@ -35,14 +62,17 @@ namespace libe
                 return;
             }
 
-            const bool inserted = staticOffsets.try_emplace(rows.get(), static_cast<uint32_t>(table.Rows.size())).second;
-            if (inserted)
+            if (staticOffsets.try_emplace(rows.get(), table.RowCount).second)
             {
-                if (rows->size() > kMaxRows - table.Rows.size())
+                if (rows->size() > kMaxRows - table.RowCount)
                 {
                     throw std::length_error("Ray surface table exceeds its addressable size.");
                 }
-                table.Rows.insert(table.Rows.end(), rows->begin(), rows->end());
+                table.RowCount += static_cast<uint32_t>(rows->size());
+                if (!reuse)
+                {
+                    table.Rows.insert(table.Rows.end(), rows->begin(), rows->end());
+                }
             }
         };
         const auto textureRow = [](const std::array<uint32_t, 3>& texture, float extra)
@@ -53,6 +83,7 @@ namespace libe
                 static_cast<float>(texture[2]), extra,
             };
         };
+        auto overlayRow = headerRows;
         for (std::size_t index = 0; index < instances.size(); ++index)
         {
             const auto& instance = instances[index];
@@ -69,24 +100,19 @@ namespace libe
                 continue;
             }
 
-            if (layers.size() > (kMaxRows - table.Rows.size()) / kRowsPerOverlayLayer)
-            {
-                throw std::length_error("Ray surface table exceeds its addressable size.");
-            }
             // A positive tag is the opaque hair caster's group; a negative tag encodes overlay layers.
             table.Rows[first][3] = -static_cast<float>(layers.size());
             table.Rows[first + 5] = RhiRaySurfaceRow
             {
-                static_cast<float>(table.Rows.size()), 0.0f, 0.0f, uvOffset,
+                static_cast<float>(overlayRow), 0.0f, 0.0f, uvOffset,
             };
             for (const auto& layer : layers)
             {
-                table.Rows.push_back(textureRow(layer.BaseColorTexture, static_cast<float>(layer.ShaderId)));
-                table.Rows.push_back({std::bit_cast<float>(layer.MaterialRow)});
+                table.Rows[overlayRow++] = textureRow(layer.BaseColorTexture, static_cast<float>(layer.ShaderId));
+                table.Rows[overlayRow++][0] = std::bit_cast<float>(layer.MaterialRow);
             }
         }
 
-        table.RowCount = static_cast<uint32_t>(table.Rows.size());
         std::unordered_map<const RhiPipeline*, uint32_t> skinOffsets;
         for (std::size_t index = 0; index < instances.size(); ++index)
         {
