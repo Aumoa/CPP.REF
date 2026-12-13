@@ -141,6 +141,27 @@ float WaterContactFoam(SurfaceInput input, ScreenReflectionView view, float3 sur
     return 1.0 - smoothstep(0.1, 1.0, nearest);
 }
 
+float3 WaterSurfaceSwell(float2 position, MaterialParameters material)
+{
+    return WaterDisplacement(position, material.PhaseOffsetSeconds,
+        material.Swell1, material.Swell2, material.Swell3, material.SwellDisplacementScale,
+        material.SuppressionMin, material.SuppressionMax, material.SuppressionFadeWidth);
+}
+
+float4 EvaluateWaterHit(SecondarySurfaceInput hit, MaterialParameters material)
+{
+    const float2 position = (hit.Uv - material.WaterUvOrigin) * material.WaterUvScale;
+    const float3 swell = WaterSurfaceSwell(position, material);
+    const float3 normal = normalize(float3(-swell.y, 1.0, -swell.z));
+
+    // A secondary layer has no bottom depth. Approximate a slab one transition
+    // depth thick and reduce its RGB transmission to a single coverage value.
+    const float path = max(material.ColorTransitionDepth, 0.001) / max(abs(dot(normal, hit.RayDirection)), 0.001);
+    const float3 transmission = exp(-path * max(material.AbsorptionRgb, 0.0));
+    const float coverage = 1.0 - dot(transmission, float3(0.2126, 0.7152, 0.0722));
+    return float4(lerp(material.ShallowTint.rgb, material.DeepTint.rgb, coverage), coverage);
+}
+
 float4 EvaluateWater(SurfaceInput input, MaterialParameters material)
 {
     const bool perspective = input.DepthProjection.z != 0.0;
@@ -152,35 +173,48 @@ float4 EvaluateWater(SurfaceInput input, MaterialParameters material)
     const float3 surface = ReflectionPosition(view, input.ScreenUv, input.SurfaceDepth);
     const float3 incident = perspective ? normalize(surface) : view.Forward;
     const SceneSample base = SampleOpaqueScene(input, input.ScreenUv);
-    const float path = base.Valid ? max(0.0, base.Depth - input.SurfaceDepth) /
+    float path = base.Valid ? max(0.0, base.Depth - input.SurfaceDepth) /
         max(dot(incident, view.Forward), 0.001) : 50.0;
-    const float depth = path * abs(incident.y);
-    const float deep = base.Valid ? smoothstep(0.0, max(material.ColorTransitionDepth, 0.001), depth) : 1.0;
+    float depth = path * abs(incident.y);
+    float deep = base.Valid ? smoothstep(0.0, max(material.ColorTransitionDepth, 0.001), depth) : 1.0;
 
     const float2 position = (input.Uv - material.WaterUvOrigin) * material.WaterUvScale;
     const float timeSeconds = material.PhaseOffsetSeconds;
     const float rippleTime = fmod(timeSeconds, kWaterTwoPi * 10.0);
-    const float3 swell = WaterDisplacement(position, timeSeconds,
-        material.Swell1, material.Swell2, material.Swell3, material.SwellDisplacementScale,
-        material.SuppressionMin, material.SuppressionMax, material.SuppressionFadeWidth);
+    const float3 swell = WaterSurfaceSwell(position, material);
     const float3 ripples = max(material.RippleStrength, 0.0) * WaterRipples(position + 0.4 * swell.yz, rippleTime);
     const float2 slope = swell.yz + ripples.yz * lerp(0.38, 0.83, deep);
     const float3 normal = normalize(float3(-slope.x, 1.0, -slope.y));
 
     float3 bottom = base.Color;
-    if (base.Valid && material.RefractionStrength > 0.0)
+    bool hasBottom = base.Valid;
+    if (material.RefractionStrength > 0.0)
     {
-        const float3 bend = float3(slope.x, 0.0, slope.y) * max(material.RefractionStrength, 0.0) * min(path, 0.55);
-        const ProjectedReflectionPoint refracted = ProjectReflectionPoint(view, surface + bend);
-        const float2 uv = (refracted.Pixel - input.SceneViewport.xy) / input.SceneViewport.zw;
-        const SceneSample bent = SampleOpaqueScene(input, uv);
-        if (bent.Valid && bent.Depth > refracted.ViewDepth)
+        // Scale the air-to-water index contrast. At unit strength the IOR is 1.333.
+        const float ratio = rcp(1.0 + 0.333 * material.RefractionStrength);
+        const SceneTransmission traced = SampleSceneTransmission(input, normal, ratio);
+        if (traced.Valid)
         {
-            bottom = bent.Color;
+            hasBottom = traced.Distance >= 0.0;
+            bottom = traced.Radiance;
+            path = hasBottom ? traced.Distance : 50.0;
+            depth = path * abs(refract(incident, normal, ratio).y);
+            deep = hasBottom ? smoothstep(0.0, max(material.ColorTransitionDepth, 0.001), depth) : 1.0;
+        }
+        else if (base.Valid)
+        {
+            const float3 bend = float3(slope.x, 0.0, slope.y) * material.RefractionStrength * min(path, 0.55);
+            const ProjectedReflectionPoint refracted = ProjectReflectionPoint(view, surface + bend);
+            const float2 uv = (refracted.Pixel - input.SceneViewport.xy) / input.SceneViewport.zw;
+            const SceneSample bent = SampleOpaqueScene(input, uv);
+            if (bent.Valid && bent.Depth > refracted.ViewDepth)
+            {
+                bottom = bent.Color;
+            }
         }
     }
 
-    if (base.Valid && material.CausticsStrength > 0.0 && material.CausticsDepth > 0.0)
+    if (hasBottom && material.CausticsStrength > 0.0 && material.CausticsDepth > 0.0)
     {
         const float focus = WaterCaustics(position, rippleTime, max(0.0, depth - swell.x), material.CausticsDepth);
         const float3 light = min(max(input.LightRadiance, 0.0), 4.0) * saturate(input.LightDirection.y);

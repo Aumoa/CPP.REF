@@ -5,6 +5,7 @@
     "shadingModel": "Unlit",
     "source": "Water.hlsl",
     "entry": "EvaluateWater",
+    "secondaryRayEntry": "EvaluateWaterHit",
     "samplesOpaqueScene": true,
     "vertexOffsetEntry": "EvaluateWaterOffset",
     "vertexOffsetProperties": [

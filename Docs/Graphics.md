@@ -552,18 +552,39 @@ and mapping on adjacent meshes that should move together.
 | `SuppressionMin`, `SuppressionMax`, `SuppressionFadeWidth` | A rectangle in water coordinates and the distance outside it over which swell strength returns to normal. Use a positive width and nonempty rectangle to enable suppression. Ripples continue inside. |
 | `ShallowTint`, `DeepTint`, `ColorTransitionDepth` | Linear RGB scatter colors and the vertical depth at which water reaches the deep color. |
 | `AbsorptionRgb` | RGB absorption coefficients in inverse world-length units. Transmission follows exponential decay with the path through the water. |
-| `roughness`, `RefractionStrength` | Standard Material roughness and the multiplier for refractive offset. Use zero refraction for a direct view through the surface. |
+| `roughness`, `RefractionStrength` | Standard Material roughness and the multiplier for refractive offset or ray index contrast. Zero refraction uses the undistorted opaque snapshot. |
 | `CausticsStrength`, `CausticsDepth` | Multiplier and maximum vertical depth for the projected light pattern. The scene directional light illuminates the pattern. |
 | `FoamColor`, `FoamStrength`, `FoamWidth` | Linear RGB with alpha, a coverage multiplier in [0, 1], and the radius of a search on the water surface in world units. Strength changes coverage within the footprint. Zero strength or width turns off the effect. |
 | `TimeScale`, `PhaseOffsetSeconds` | Playback rate and an additive offset in seconds. Set rate to zero to hold the specified phase for comparisons. |
 
 The material uses the current directional light, sky and Reflection setting.
-Raster and camera ray transparency use the same displaced surface with the
-existing raster fallback. The refraction and contact-foam lookup use the
-opaque snapshot. The footprint search projects onto that image so resolution,
-silhouette occlusion and grazing angles can affect the visible width and
-coverage. A wide footprint can follow the projected silhouette of overhanging
-geometry. Tune foam with the intended viewing angles and target resolution.
+Raster and camera ray transparency use the same displaced surface. Rebuild
+the full target and reopen the editor to update both shader paths. Existing
+Water materials keep their property values.
+
+With ray-traced transparency, positive `RefractionStrength` traces a ray from
+the camera hit through the water even when Reflections is None. At strength
+one, the ratio of refractive indices is 1 / 1.333. Strength scales the 0.333
+contrast. The ray can reach objects outside the camera view and uses the ray
+material catalog for lighting. Screen-only overlays are absent from that
+lighting. Absorption uses the ray distance to the first opaque hit, or the
+existing 50-unit deep-water approximation on a miss. A miss disables
+caustics. The raster path and invalid transmission directions retain the
+screen-space offset and opaque snapshot.
+
+Reflections and transmission rays that encounter another Water surface see
+its current displaced triangles. The local hit uses the swell slope and
+approximates the water as a slab one `ColorTransitionDepth` thick. It converts
+RGB absorption along that path into coverage using the luminance lost in
+transmission, then blends from shallow to deep tint by that coverage.
+The layer has no bottom-depth lookup, foam, caustics or recursive rays.
+The remaining weight continues along the original ray.
+
+Contact foam uses the opaque snapshot in both modes. The footprint search
+projects onto that image so resolution, silhouette occlusion and grazing angles
+can affect the visible width and coverage. A wide footprint can follow the
+projected silhouette of overhanging geometry. Tune foam with the intended
+viewing angles and target resolution.
 
 A calm lake Material at four world units per UV can use these values.
 
