@@ -354,6 +354,15 @@ float3 Offset(float2 uv, MaterialParameters material)
   displaced geometry. A pose or property change reruns the compute pass and
   updates the BLAS in place when the backend supports the existing geometry
   update path. Entries that change mesh or shader build new geometry.
+- D3D12 retains the previous target's ray surface buffer after its submission
+  fence. Headers and overlay records form a mutable prefix, followed by shared
+  immutable normal and UV arrays and a GPU-generated normal tail. Identical
+  instances skip ray scene work. Changed poses, transforms or shading can refresh
+  the prefix and GPU normals in place. The TLAS still rebuilds for a changed
+  scene. A different ordered geometry list, immutable array identity, skin vertex
+  count or overlay count forces a full upload in that frame. The geometry
+  identity check also protects the sharing pattern of GPU normal destinations.
+  Other backends continue to request the full table.
 - Camera transparency keeps all world translucent layers together. When ray
   tracing or the compute stage is unavailable, a deformation pipeline cannot
   be created, or a translucent transform is singular, the entire world

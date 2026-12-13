@@ -4432,6 +4432,15 @@ namespace
                 const auto greenFirst = render();
                 stop->SetActive(true);
                 const auto occluded = render();
+                // A same-size replacement must invalidate the static table and the TLAS immediately.
+                auto edited = *quad->GetData();
+                for (auto& position : edited.Positions)
+                {
+                    position[1] += 5.0f;
+                }
+                stopMesh->SetMesh(MakeShared<StaticMesh>(std::move(edited)));
+                const auto excavated = render();
+                stopMesh->SetMesh(quad);
                 stop->SetActive(false);
                 settings.Transparency = TransparencyMethod::Rasterized;
                 const auto fallback = render();
@@ -4448,6 +4457,8 @@ namespace
                         std::abs(redPixel[2] - 137) <= 2 && greenPixel[0] == redPixel[1] &&
                         greenPixel[1] == redPixel[0] && greenPixel[2] == redPixel[2],
                         "Secondary rays lost the updated offscreen intersection order, hit color, or opaque backdrop.");
+                    Require(sample(excavated, x, 48) == greenPixel,
+                        "The replaced opaque mesh still occluded the secondary ray for one frame.");
                     Require(sample(occluded, x, 48) == opaqueBlue && sample(fallback, x, 48) == opaqueBlue,
                         "Secondary hits were not bounded by opaque depth or leaked into the raster path.");
                 }
@@ -4534,6 +4545,7 @@ namespace
             const auto& profiler = renderer.GetGpuProfiler();
             profiler->SetEnabled(true);
             const auto crossed = cross(1.0f);
+            const auto initial = profiler->Read();
             const auto swapped = cross(-1.0f);
             const auto moving = profiler->Read();
             Require(swapped == render(), "An unchanged deformation changed the cached ray intersections.");
@@ -4541,9 +4553,11 @@ namespace
             profiler->SetEnabled(false);
             if (PLATFORM_WINDOWS)
             {
-                Require(moving.SampleNumber > 0 && paused.SampleNumber > moving.SampleNumber &&
+                Require(initial.SampleNumber > 0 && moving.SampleNumber > initial.SampleNumber &&
+                    paused.SampleNumber > moving.SampleNumber &&
+                    initial.RaySurfaceUploadBytes > moving.RaySurfaceUploadBytes &&
                     moving.RaySurfaceUploadBytes > 0 && paused.RaySurfaceUploadBytes == 0,
-                    "Ray surface uploads must follow changed geometry.");
+                    "Ray surface uploads must omit resident UVs and skip unchanged geometry.");
                 for (const auto pass : {RhiGpuPass::Deformation, RhiGpuPass::BottomLevel,
                     RhiGpuPass::TopLevel, RhiGpuPass::RaySurfaceCopy})
                 {

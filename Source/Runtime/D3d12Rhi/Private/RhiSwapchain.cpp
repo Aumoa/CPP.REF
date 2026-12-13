@@ -919,7 +919,8 @@ namespace libe
         temporary.push_back(std::move(upload));
         auto result = std::make_shared<RayScene>();
         const auto buildStart = GpuTimer.CpuNow();
-        const auto surfaces = BuildRaySurfaceTable(instances);
+        const auto surfaces = RayCache ? BuildRaySurfaceUpdate(instances, RayCache->Instances) :
+            BuildRaySurfaceTable(instances);
         GpuTimer.EndCpu(RhiCpuPass::RaySurfaceBuild, buildStart);
         const auto uploadStart = GpuTimer.CpuNow();
         const auto uploadBytes = surfaces.Rows.size() * sizeof(RhiRaySurfaceRow);
@@ -929,28 +930,38 @@ namespace libe
         std::memcpy(mapped, surfaces.Rows.data(), uploadBytes);
         surfaceUpload->Unmap(0, nullptr);
         GpuTimer.SetRaySurfaceUploadBytes(uploadBytes);
-        if (surfaces.SkinNormals.empty())
+
+        // The previous submission's fence has completed. The immutable middle
+        // range stays resident between the mutable prefix and GPU normal tail.
+        constexpr auto kSurfaceRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        const auto surfaceBytes = surfaces.RowCount * sizeof(RhiRaySurfaceRow);
+        GpuTimer.Start(Commands.Get(), RhiGpuPass::RaySurfaceCopy);
+        if (surfaces.ReusesStaticRows)
         {
-            result->Surfaces = std::move(surfaceUpload);
+            result->Surfaces = RayCache->Surfaces;
+            check(result->Surfaces->GetDesc().Width == surfaceBytes);
+            const auto writable = Transition(result->Surfaces.Get(), kSurfaceRead, D3D12_RESOURCE_STATE_COPY_DEST);
+            list->ResourceBarrier(1, &writable);
         }
         else
         {
-            result->Surfaces = CreateRayBuffer(Device->RayDevice.Get(), surfaces.RowCount * sizeof(RhiRaySurfaceRow),
+            result->Surfaces = CreateRayBuffer(Device->RayDevice.Get(), surfaceBytes,
                 D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST);
-            GpuTimer.Start(Commands.Get(), RhiGpuPass::RaySurfaceCopy);
-            list->CopyBufferRegion(result->Surfaces.Get(), 0, surfaceUpload.Get(), 0, uploadBytes);
-            for (const auto& copy : surfaces.SkinNormals)
-            {
-                list->CopyBufferRegion(result->Surfaces.Get(), copy.DestinationRow * sizeof(RhiRaySurfaceRow),
-                    copy.Geometry->m_state->VertexBuffer.Get(), copy.VertexCount * sizeof(RhiVertex),
-                    copy.VertexCount * sizeof(RhiRaySurfaceRow));
-            }
-            const auto barrier = Transition(result->Surfaces.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
-                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-            list->ResourceBarrier(1, &barrier);
-            GpuTimer.End(Commands.Get(), RhiGpuPass::RaySurfaceCopy);
-            temporary.push_back(std::move(surfaceUpload));
         }
+
+        list->CopyBufferRegion(result->Surfaces.Get(), 0, surfaceUpload.Get(), 0, uploadBytes);
+        for (const auto& copy : surfaces.SkinNormals)
+        {
+            list->CopyBufferRegion(result->Surfaces.Get(), copy.DestinationRow * sizeof(RhiRaySurfaceRow),
+                copy.Geometry->m_state->VertexBuffer.Get(), copy.VertexCount * sizeof(RhiVertex),
+                copy.VertexCount * sizeof(RhiRaySurfaceRow));
+        }
+
+        const auto readable = Transition(result->Surfaces.Get(), D3D12_RESOURCE_STATE_COPY_DEST, kSurfaceRead);
+        list->ResourceBarrier(1, &readable);
+        GpuTimer.End(Commands.Get(), RhiGpuPass::RaySurfaceCopy);
+        temporary.push_back(std::move(surfaceUpload));
 
         GpuTimer.EndCpu(RhiCpuPass::RaySurfaceUpload, uploadStart);
         GpuTimer.Start(Commands.Get(), RhiGpuPass::TopLevel);
