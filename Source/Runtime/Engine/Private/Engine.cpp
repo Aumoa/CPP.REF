@@ -9,10 +9,8 @@
 #include "StaticMeshComponent.h"
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <limits>
 #include <stdexcept>
-#include <thread>
 #include <utility>
 #include <vector>
 #endif
@@ -301,6 +299,7 @@ namespace libe
             SetSimulationScene(m_scene);
             m_frameTimer.Reset();
             m_waitForEvents = false;
+            m_isIdle = false;
         }
         catch (...)
         {
@@ -330,7 +329,7 @@ namespace libe
     }
 
     std::vector<uint8_t> Engine::TickOffscreen(uint32_t width, uint32_t height, float deltaTime,
-        std::span<const PlatformEvent> events, float dpiScale)
+        std::span<const PlatformEvent> events, float dpiScale, OffscreenRenderPolicy policy)
     {
         if (!m_scene || !ApplyFrameInput(width, height, events, false, dpiScale))
         {
@@ -346,6 +345,10 @@ namespace libe
         const auto scene = GetScene();
         std::optional<OverlayView> gameView;
         const auto views = GetFrameViews(*scene, width, height, deltaTime, gameView);
+        if (!ShouldRender(policy == OffscreenRenderPolicy::Always))
+        {
+            return {};
+        }
         m_frameDraws.clear();
         if (!m_overlay && m_gameViewport)
         {
@@ -369,6 +372,19 @@ namespace libe
             outlinedActor.Get(), m_renderSettings, deltaTime));
     }
 
+    void Engine::RequestRedraw() noexcept
+    {
+        if (m_overlay)
+        {
+            m_overlay->RequestRedraw();
+        }
+    }
+
+    bool Engine::ShouldRender(bool force) const noexcept
+    {
+        return force || !m_overlay || m_overlay->GetFrameMode() != OverlayFrameMode::Idle;
+    }
+
     bool Engine::Tick()
     {
         if (m_renderThread)
@@ -376,7 +392,11 @@ namespace libe
             m_renderThread->RethrowFailure();
         }
         const bool waitForEvents = m_waitForEvents && !(m_overlay && m_overlay->HasAdditionalWindows());
-        const bool isOpen = waitForEvents ? m_application.WaitForEvents() : m_application.PollEvents();
+        // Wake on native input. Bound the idle wait for background work, render failures
+        // and floating windows with independent X11 connections.
+        constexpr int kIdleWaitMs = 16;
+        const bool isOpen = waitForEvents ? m_application.WaitForEvents() :
+            m_isIdle ? m_application.WaitForEvents(kIdleWaitMs) : m_application.PollEvents();
         const auto events = m_application.TakeEvents();
         if (!isOpen)
         {
@@ -419,17 +439,20 @@ namespace libe
         m_waitForEvents = isSuspended;
         if (isSuspended)
         {
-            if (!presentedAdditional && m_overlay && m_overlay->HasAdditionalWindows())
-            {
-                // Linux windows can have independent X11 event sources.
-                std::this_thread::sleep_for(std::chrono::milliseconds(16));
-            }
+            m_isIdle = !presentedAdditional;
             return true;
         }
 
         const auto scene = GetScene();
         std::optional<OverlayView> gameView;
         const auto views = GetFrameViews(*scene, surface.Width, surface.Height, deltaTime, gameView);
+        if (!ShouldRender(m_application.ConsumeRedrawRequest()))
+        {
+            m_isIdle = !presentedAdditional;
+            return true;
+        }
+        m_isIdle = false;
+
         m_frameDraws.clear();
         if (!m_overlay && m_gameViewport)
         {
@@ -714,6 +737,7 @@ namespace libe
                     .View = view.GetViewMatrix(),
                     .Projection = view.GetProjectionMatrix(),
                     .ExposureSlot = slot,
+                    .SnapExposure = overlayView.SnapExposure,
                 });
                 m_skyRenderer.Record(target, view.GetViewport(), view.GetViewMatrix(), view.GetProjectionMatrix(),
                     light.TowardLight, light.Radiance);
@@ -774,6 +798,7 @@ namespace libe
             }
         }
         m_frameTimer.Reset();
+        RequestRedraw();
 #endif
         m_simulationScene = scene;
     }
@@ -798,6 +823,9 @@ namespace libe
             {
                 SetSimulationScene(m_scene);
             }
+#if !LIBE_SERVER
+            RequestRedraw();
+#endif
             previous.Destroy();
         }
     }
@@ -835,6 +863,7 @@ namespace libe
         m_application.SetMouseLook(false);
         m_application.SetMouseCursor(MouseCursor::Arrow);
         m_overlay = std::move(overlay);
+        RequestRedraw();
     }
 
     void Engine::SetInputHandler(InputHandler handler)
@@ -895,7 +924,11 @@ namespace libe
 
     void Engine::SetRenderSettings(const RenderSettings& settings) noexcept
     {
-        m_renderSettings = settings;
+        if (m_renderSettings != settings)
+        {
+            m_renderSettings = settings;
+            RequestRedraw();
+        }
     }
 
     void Engine::SubmitWindowFrame(WindowRenderer& renderer, RenderFrameData frame)

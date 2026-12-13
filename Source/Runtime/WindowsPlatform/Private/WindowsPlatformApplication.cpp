@@ -144,6 +144,7 @@ namespace libe
         POINT RightButtonPosition{};
         POINT MouseLookCenter{};
         bool IsClosing = false;
+        bool RedrawRequested = true;
         std::vector<PlatformEvent> Events;
         std::exception_ptr EventError;
         char16_t HighSurrogate = 0;
@@ -547,6 +548,10 @@ namespace libe
                         suggested.right - suggested.left, suggested.bottom - suggested.top,
                         SWP_NOZORDER | SWP_NOACTIVATE);
                     return 0;
+                }
+                else if (message == WM_PAINT)
+                {
+                    state->RedrawRequested = true;
                 }
                 else if (message == WM_SIZE)
                 {
@@ -1059,7 +1064,12 @@ namespace libe
         PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
     }
 
-    bool PlatformApplication::WaitForEvents()
+    bool PlatformApplication::ConsumeRedrawRequest() noexcept
+    {
+        return m_state && std::exchange(m_state->RedrawRequested, false);
+    }
+
+    bool PlatformApplication::WaitForEvents(int timeoutMs)
     {
         if (!m_state || m_state->IsClosing)
         {
@@ -1077,7 +1087,8 @@ namespace libe
             return PollEvents();
         }
 
-        if (MsgWaitForMultipleObjectsEx(0, nullptr, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_FAILED)
+        if (MsgWaitForMultipleObjectsEx(0, nullptr, timeoutMs < 0 ? INFINITE : static_cast<DWORD>(timeoutMs),
+            QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_FAILED)
         {
             ThrowWindowsError("MsgWaitForMultipleObjectsEx");
         }

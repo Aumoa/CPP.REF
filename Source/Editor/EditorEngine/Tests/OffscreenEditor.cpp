@@ -2553,6 +2553,35 @@ namespace
         }
     };
 
+    void VerifyEditorRedraw(Engine& engine)
+    {
+        const auto draws = [&](std::span<const PlatformEvent> events = {}, uint32_t width = kWidth)
+        {
+            return !engine.TickOffscreen(width, kHeight + kToolbarHeight, kDeltaTime, events, 1,
+                OffscreenRenderPolicy::OnDemand).empty();
+        };
+        const auto scene = Click(MouseButton::Left, kViewLeft + 115, kToolbarHeight + 14);
+        const auto game = Click(MouseButton::Left, kViewLeft + 4, kToolbarHeight + 14);
+        const auto preview = Click(MouseButton::Left, kRightHandle - 70, kToolbarHeight + 48);
+        Require(draws() && !draws() && !draws(), "A static editor did not stop after its first frame.");
+        engine.RequestRedraw();
+        engine.RequestRedraw();
+        Require(draws() && !draws(), "Explicit redraws did not coalesce.");
+        const std::array<PlatformEvent, 1> move
+        {
+            MouseMoveEvent(kViewX, kMiddleY),
+        };
+        Require(!draws(move), "Passive mouse motion forced a static Game View redraw.");
+        Require(draws({}, kWidth - 32) && draws() && !draws(), "A resize did not invalidate exactly one frame.");
+        Require(draws(scene) && !draws(), "Scene View did not settle after tab activation.");
+        Require(draws(preview) && draws() && draws(), "Animation preview stopped without input.");
+        Require(draws(game) && !draws(), "A hidden Scene View kept rendering.");
+        Require(draws(scene) && draws(), "Returning to Scene View did not resume preview.");
+        Require(draws(preview) && !draws(), "Pausing preview did not leave a final static frame.");
+        Require(draws(game) && !draws(), "Game View rendered continuously outside Play.");
+        std::cout << "Editor redraw: idle, resize, preview, hidden tab and pause passed.\n";
+    }
+
     void VerifyPlayInEditor(Engine& engine, Scene& editorScene, const SharedPtr<Actor>& editorBox)
     {
         constexpr auto kFrameHeight = kHeight + kToolbarHeight;
@@ -2746,11 +2775,14 @@ namespace
         // Use the same camera-free button fixture as the standalone player.
         Require(static_cast<bool>(playCamera), "The runtime camera fixture was missing.");
         playCamera->SetActive(false);
-        engine.TickOffscreen(kWidth, kFrameHeight, 0.0f);
+        Require(!engine.TickOffscreen(kWidth, kFrameHeight, 0.0f, {}, 1, OffscreenRenderPolicy::OnDemand).empty(),
+            "PIE skipped a frame without input.");
         VerifyGameplayMouseButtons(engine, *gameplay, kWidth, kFrameHeight, kViewX, kMiddleY);
         playCamera->SetActive(true);
 
-        const auto stopped = engine.TickOffscreen(kWidth, kFrameHeight, kDeltaTime, toggle);
+        const auto stopped = engine.TickOffscreen(kWidth, kFrameHeight, kDeltaTime, toggle, 1, OffscreenRenderPolicy::OnDemand);
+        Require(!stopped.empty() && engine.TickOffscreen(kWidth, kFrameHeight, kDeltaTime, {}, 1,
+            OffscreenRenderPolicy::OnDemand).empty(), "Stop did not repaint once and return to idle.");
         const auto stoppedContent = std::span(stopped).subspan(kSceneOffset);
         Require(std::ranges::equal(stoppedContent.subspan(hudPixel, hudColor.size()),
             editContent.subspan(hudPixel, hudColor.size())),
@@ -3446,6 +3478,11 @@ namespace
         Require(render(0.0f) == reversed, "Manual mode did not restore the configured exposure.");
         settings.ToneMapping.Exposure = ExposureMode::Automatic;
         Require(render(0.0f) == reversed, "Re-enabling auto exposure reused stale history.");
+        views[0].SnapExposure = true;
+        views[1].SnapExposure = true;
+        const auto immediate = render(0.0f);
+        Require(std::abs(immediate[0] - 118) <= 1 && std::abs(immediate[1] - 118) <= 1,
+            "A single editor redraw did not resolve both views to the target exposure.");
     }
 
     void VerifyLensFlare(WindowRenderer& renderer, const SharedRef<StaticMesh>& quad)
@@ -5101,6 +5138,7 @@ namespace
             }
 
             VerifySlateImage();
+            VerifyEditorRedraw(engine);
             VerifyDpiChanges(engine, *camera);
             const auto factory = ScriptActorFactory::TakePlayerStartupFactory();
             Require(static_cast<bool>(factory), "Managed probe factory missing.");

@@ -21,6 +21,14 @@ namespace libe
     class RenderThread;
     class CameraComponent;
 
+#if !LIBE_SERVER
+    enum class OffscreenRenderPolicy
+    {
+        Always,
+        OnDemand,
+    };
+#endif
+
     class Engine final
     {
     public:
@@ -35,8 +43,10 @@ namespace libe
         bool Tick();
         void InitializeOffscreen();
         // Advances the scene and overlay once and reads back a tightly packed sRGB RGBA8 frame.
+        // OnDemand returns an empty vector when the previous image is still current.
         std::vector<uint8_t> TickOffscreen(uint32_t width, uint32_t height, float deltaTime,
-            std::span<const PlatformEvent> events = std::span<const PlatformEvent>(), float dpiScale = 1);
+            std::span<const PlatformEvent> events = std::span<const PlatformEvent>(), float dpiScale = 1,
+            OffscreenRenderPolicy policy = OffscreenRenderPolicy::Always);
 #endif
         // Returns the live simulation scene when it is set, otherwise the engine-owned edit/default scene.
         SharedPtr<Scene> GetScene() noexcept;
@@ -59,6 +69,8 @@ namespace libe
         void SetInputHandler(InputHandler handler);
         const InputState& GetInputState() const noexcept;
         const RoutedInput& GetRoutedInput() const noexcept;
+        // Call on the owner thread after edits outside normal input or widget invalidation.
+        void RequestRedraw() noexcept;
         void ResetFrameTimer() noexcept;
         // Capture inputs on the owner thread. A window renderer must detach before destruction.
         void SubmitWindowFrame(WindowRenderer& renderer, RenderFrameData frame);
@@ -76,6 +88,7 @@ namespace libe
         bool ApplyFrameInput(uint32_t width, uint32_t height, std::span<const PlatformEvent> events, bool windowed, float dpiScale = 1);
 
         void TickSimulation(float deltaTime);
+        bool ShouldRender(bool force) const noexcept;
 
         RenderSettings m_renderSettings;
         PlatformApplication m_application;
@@ -91,6 +104,7 @@ namespace libe
         RoutedInput m_routedInput;
         InputHandler m_inputHandler;
         bool m_waitForEvents = false;
+        bool m_isIdle = false;
 #endif
         SharedPtr<Scene> m_scene = MakeShared<Scene>();
         WeakPtr<Scene> m_simulationScene = m_scene;

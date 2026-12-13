@@ -28,6 +28,7 @@ namespace
         NSView* View = nil;
         id Delegate = nil;
         bool Closing = false;
+        bool RedrawRequested = true;
         bool WaitingForEvent = false;
         bool MouseLook = false;
         bool WasZoomedBeforeFullScreen = false;
@@ -254,6 +255,11 @@ namespace
 - (void)windowDidDeminiaturize:(NSNotification*)notification
 {
     [self windowDidResize:notification];
+}
+- (void)windowDidExpose:(NSNotification*)notification
+{
+    (void)notification;
+    State->RedrawRequested = true;
 }
 - (void)windowDidBecomeKey:(NSNotification*)notification
 {
@@ -982,7 +988,12 @@ namespace libe
         return !m_state->Closing;
     }
 
-    bool PlatformApplication::WaitForEvents()
+    bool PlatformApplication::ConsumeRedrawRequest() noexcept
+    {
+        return m_state && std::exchange(m_state->RedrawRequested, false);
+    }
+
+    bool PlatformApplication::WaitForEvents(int timeoutMs)
     {
         if (!m_state || m_state->Closing)
         {
@@ -1000,7 +1011,8 @@ namespace libe
         @autoreleasepool
         {
             m_state->WaitingForEvent = true;
-            NSEvent* event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantFuture]
+            NSDate* deadline = timeoutMs < 0 ? [NSDate distantFuture] : [NSDate dateWithTimeIntervalSinceNow:timeoutMs / 1000.0];
+            NSEvent* event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:deadline
                 inMode:NSDefaultRunLoopMode dequeue:YES];
             m_state->WaitingForEvent = false;
             if (event != nil)

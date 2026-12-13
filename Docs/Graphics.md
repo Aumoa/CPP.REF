@@ -190,7 +190,9 @@ from −8 to +8. Auto starts from the configured manual value
 and moves toward an exposure that maps measured scene luminance to 0.18.
 Bright-scene adaptation uses a rate of 3 per second, while dark-scene adaptation
 uses 1 per second. The exponential step uses frame delta time, capped at 0.25
-seconds to limit jumps after a stall.
+seconds to limit jumps after a stall. Static editor views set
+`OverlayView::SnapExposure` to apply the metered target in a single redraw.
+PIE and a playing Scene View preview retain temporal adaptation.
 
 Auto meters a 16 × 16 grid of linear HDR pixels from each active view and
 averages log luminance on the GPU to reduce the influence of highlights. Small
@@ -1335,6 +1337,38 @@ or implement Metal RhiPipeline. Non-Mac hosts report the native library test as 
 
 Windows/Linux/macOS shader RGB, clear colors and Slate colors are linear light; alpha and glyph coverage are linear opacity. Presentation uses sRGB attachments so blending decodes the destination, combines in linear light, then encodes the output RGB. D3D12 retains the required UNORM flip-model resource format but uses an explicit UNORM_SRGB RTV and matching PSO. Vulkan selects an SRGB attachment format plus SRGB_NONLINEAR color space and rejects unsupported surfaces instead of silently doing nonlinear blending. Metal uses BGRA8Unorm_sRGB for both layer and pipeline, with the layer explicitly tagged sRGB. Rgba8Srgb textures decode image RGB at sampling; Rgba8Unorm and Rgba32Float remain unconverted. LoadTexture assumes sRGB without ICC management.
 
+## Editor redraws
+
+The editor keeps the last presented image in each window. Input routing,
+background build and asset refresh polling, layout, properties and view updates
+continue on the owner thread. After updating the views, an idle window skips
+Slate paint, scene capture, render-thread submission and presentation. A bounded
+16 ms native event wait avoids spinning when every window is idle. Main-window
+input can wake the wait early. Independent X11 connections and background work
+are checked again on timeout.
+
+A visible Scene View with Animation Preview enabled renders continuously.
+Hiding its tab pauses preview time. PIE runs continuously, as does the main
+window while the GPU Profiler tab is active. Standalone games and overlays
+that use the default `EngineOverlay::GetFrameMode()` retain continuous rendering.
+Changes to the camera, selection, widgets, settings, layout and native window
+damage request fresh frames. An edit may affect another window, so workspace
+requests also reach detached tabs.
+
+After a tool modifies the scene directly outside normal editor input or Slate
+invalidation, call `engine.RequestRedraw()` on the owner thread. For example,
+
+```cpp
+actor->GetTransform().Position = position;
+engine.RequestRedraw();
+```
+
+Repeated requests coalesce. Custom on-demand overlays implement
+`RequestRedraw()` and report `Redraw`, `Continuous` or `Idle` after `UpdateViews()`.
+Explicit `TickOffscreen()` calls still return pixels by default. Pass
+`OffscreenRenderPolicy::OnDemand` as the last argument to reuse the window
+decision and receive an empty vector when the image is unchanged.
+
 ## Render thread ownership
 
 The engine owner thread handles platform events, simulation, and Slate layout and paint. After the tick, it captures views, transforms, light and material values, and the Slate draw list into `RenderFrameData`. Mesh geometry, shader bytecode, and glyph outlines use shared immutable storage. The render worker can consume the packet after the owner has edited or destroyed the source objects. Packets never retain engine-managed Object handles. Slate packets can retain RHI texture handles. Keep texture updates on the rendering path and ordered with their draws.
@@ -1353,7 +1387,7 @@ VulkanRhi creates an Xlib surface during device selection, then a swapchain usin
 
 SkyRenderer draws a screen-space triangle clipped to the active view. Its vertex shader uses the camera rotation and projection scale to reconstruct world-space ray directions. The fragment shader shades the horizon, sky gradient, and sun. Camera translation leaves the sky unchanged. The renderer owns its pipeline. HLSL and Metal share the color calculation. The default sky uses the same directional light as the opaque mesh pass. The sun disc and glow follow the direction toward the light source, while color and intensity tint the sky contribution. As the sun approaches the horizon the sky shifts through a warm sunset. Lowering the sun further fades to a dark blue sky with world-space stars. With no light or zero intensity the dim sky gradient remains. This procedural backdrop uses no texture and leaves mesh ambient lighting unchanged. GroundGridRenderer shares the sky's view-ray setup. It also passes the camera position and shades ray intersections with the world XZ plane. The grid has 1-unit minor lines, 10-unit major lines, colored axes, and an origin marker. Derivative-based coverage and distance fade soften distant lines. Only the Scene View asks Engine to record this pass.
 
-Visible rendering has no engine sleep or fixed FPS ceiling. D3D12 presents with sync interval zero and matching feature-detected ALLOW_TEARING flags on creation, resize and presentation, disabling explicit VSync; compositor/driver/display policies and the bootstrap single-allocator GPU fence can still limit throughput. Vulkan now queries surface present modes on every swapchain recreation and prefers IMMEDIATE, then MAILBOX, then FIFO; Metal sets CAMetalLayer.displaySyncEnabled to NO. Unsupported modes are never forced, and compositor/drawable availability can still limit throughput. See [FrameThroughput.md](FrameThroughput.md) for the measured Windows sleep/VSync comparison. Zero drawable extent switches to OS event wait; resumed frames reset the simulation timer so suspended wall time is excluded. Pending events return immediately from WaitForEvents. A general scheduler remains future work. Win32 background erasure is suppressed so GDI cannot paint over the swapchain.
+Continuous rendering has no engine sleep or fixed FPS ceiling. D3D12 presents with sync interval zero and matching feature-detected ALLOW_TEARING flags on creation, resize and presentation, disabling explicit VSync; compositor/driver/display policies and the bootstrap single-allocator GPU fence can still limit throughput. Vulkan now queries surface present modes on every swapchain recreation and prefers IMMEDIATE, then MAILBOX, then FIFO; Metal sets CAMetalLayer.displaySyncEnabled to NO. Unsupported modes are never forced, and compositor/drawable availability can still limit throughput. See [FrameThroughput.md](FrameThroughput.md) for the measured Windows sleep/VSync comparison. Zero drawable extent switches to OS event wait; resumed frames reset the simulation timer so suspended wall time is excluded. Pending events return immediately from WaitForEvents. A general scheduler remains future work. Win32 background erasure is suppressed so GDI cannot paint over the swapchain.
 
 Before FPS-cap removal, validation on 2026-11-21 covered Windows Debug D3D12 and WSL Linux Debug software Vulkan black-clear/triangle/numeric-FPS probes, three resizes, suspend/restore, camera movement, paced CPU use and clean close. Current uncapped validation is recorded in FrameThroughput.md. Editing projects were regenerated. The macOS probe expectations were updated to the same scene, but this cleanup was not run on macOS.
 
@@ -1361,7 +1395,7 @@ Before FPS-cap removal, validation on 2026-11-21 covered Windows Debug D3D12 and
 
 The Linux/macOS delay audit on 2026-11-21 found explicit VSync configuration remaining after the shared engine sleep was removed: Vulkan hard-coded FIFO and Metal enabled layer display synchronization. Vulkan now enumerates the surface's supported modes (including VK_INCOMPLETE retry handling) and selects IMMEDIATE first, MAILBOX second, and guaranteed FIFO as the final fallback. An empty returned list is an error. The selection is repeated after resize/out-of-date recreation, along with the existing surface-capability checks. IMMEDIATE avoids a requested vertical-blank wait; MAILBOX still presents at vblank but can replace its pending image rather than maintaining a FIFO backlog. See the [Khronos WSI contract](https://docs.vulkan.org/spec/latest/chapters/VK_KHR_surface/wsi.html).
 
-Metal sets displaySyncEnabled=NO, using the existing presentDrawable call without presentAtTime or afterMinimumDuration scheduling. See [Apple's displaySyncEnabled contract](https://developer.apple.com/documentation/quartzcore/cametallayer/displaysyncenabled). No new frame cap, timer, sleep or performance instrumentation was introduced. Inspection of the active Engine, Launch and Linux/macOS platform/backend paths found no remaining artificial frame sleeps; zero-extent event waits remain intentional.
+Metal sets displaySyncEnabled=NO, using the existing presentDrawable call without presentAtTime or afterMinimumDuration scheduling. See [Apple's displaySyncEnabled contract](https://developer.apple.com/documentation/quartzcore/cametallayer/displaysyncenabled). No new frame cap, timer, sleep or performance instrumentation was introduced. The idle editor wait described above is separate from continuous frame pacing.
 
 GPU resource synchronization is retained. Vulkan waits for its single command buffer's prior submission fence before reuse, uses image-acquire/present semaphores, and waits for device idle during recreation, pipeline replacement or resource teardown. Metal waitUntilCompleted preserves the synchronous texture-update and resource-lifetime contract, and reports command-buffer errors. Drawable acquisition can also block when the available pool is exhausted. These are resource/queue back-pressure, not fixed-duration CPU sleeps or a VSync policy. Removing them safely requires a separate frames-in-flight/resource-lifetime design; simply deleting them could race texture writes or reuse in-flight resources.
 

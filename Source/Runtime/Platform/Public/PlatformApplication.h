@@ -81,7 +81,10 @@ namespace libe
         void HideDragPreview() const noexcept;
         std::vector<PlatformEvent> TakeEvents();
         bool PollEvents();
-        bool WaitForEvents();
+        // Negative waits indefinitely. A timeout still pumps events and reports whether the window is open.
+        bool WaitForEvents(int timeoutMs = -1);
+        // Coalesced OS damage, independent of input focus and pointer routing.
+        bool ConsumeRedrawRequest() noexcept;
 #if PLATFORM_WINDOWS
         // Dispatch synchronous cross-thread calls without consuming queued input.
         static void DispatchSentWindowMessages() noexcept;
