@@ -181,9 +181,15 @@ libe.Log.Error("Save could not be opened", "Storage");
 Rebuild the native host and managed assemblies together for [binding ABI 12](Bindings.md#managed-logging).
 
 Calls from worker threads and Windows reloadable game DLLs use the same
-process history. Launch starts a UTF-8 file before managed startup, including
-any retained early messages. Each run gets a new file under `Logs/` next to
-the executable. When that directory cannot be opened, Launch tries
+process history. Launch starts a UTF-8 file for each process and includes
+any retained early messages. Desktop applications open it under `Logs/` next
+to the executable before managed startup. Android uses `files/Logs/` in the
+app's private storage with the `libmain.so` prefix. iOS uses `Library/Logs/`
+in the app data container with the bundle executable name. Mobile lifecycle
+events and callback failures also reach this file. Activity or scene recreation
+within the same process keeps the file open.
+
+When the log directory cannot be opened, Launch tries
 `libe/Logs/` in the system temporary directory. File names include the
 executable name (without the Windows .exe extension), UTC date and time,
 and a random suffix. Each line includes

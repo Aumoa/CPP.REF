@@ -1,4 +1,6 @@
 #include "Launch.h"
+#include "Internal/LogHistory.h"
+#include "Log.h"
 #include "PlatformApplication.h"
 #include "MobileGraphics.h"
 #if LIBE_WITH_ENGINE
@@ -9,6 +11,7 @@
 #include <android/log.h>
 #include <android/native_activity.h>
 #include <exception>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <utility>
@@ -164,10 +167,12 @@ namespace
         }
         catch (const std::exception& error)
         {
+            libe::detail::LogException(u"NativeActivity failed", error.what(), u"Launch");
             __android_log_write(ANDROID_LOG_ERROR, kTag, error.what());
         }
         catch (...)
         {
+            libe::Log::Error(u"Unknown NativeActivity failure", u"Launch");
             __android_log_write(ANDROID_LOG_ERROR, kTag, "Unknown NativeActivity failure");
         }
         Destroy(activity);
@@ -254,6 +259,7 @@ extern "C" void ANativeActivity_onCreate(ANativeActivity* activity, void*, size_
     {
         Dispatch(activity, [](Activity& state)
         {
+            libe::Log::Info(u"Resume", u"Launch");
             __android_log_write(ANDROID_LOG_INFO, kTag, "Resume");
             state.IsResumed = true;
             state.Draw();
@@ -265,6 +271,7 @@ extern "C" void ANativeActivity_onCreate(ANativeActivity* activity, void*, size_
         {
             state.IsResumed = false;
             state.Frames.Suspend();
+            libe::Log::Info(u"Pause", u"Launch");
             __android_log_write(ANDROID_LOG_INFO, kTag, "Pause");
         });
     };
@@ -309,6 +316,17 @@ extern "C" void ANativeActivity_onCreate(ANativeActivity* activity, void*, size_
 
     Guard(activity, [&]
     {
+        // NativeActivity may be recreated on the main thread in the same process.
+        static bool started = false;
+        if (!started)
+        {
+            if (activity->internalDataPath && *activity->internalDataPath)
+            {
+                libe::detail::StartLogFile(std::filesystem::path(activity->internalDataPath) / "libmain.so");
+            }
+            libe::Log::Info(u"Application starting", u"Launch");
+            started = true;
+        }
         activity->instance = std::make_unique<Activity>(activity).release();
     });
 }

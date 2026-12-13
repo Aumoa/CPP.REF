@@ -1,9 +1,12 @@
 #include "Launch.h"
+#include "Internal/LogHistory.h"
+#include "Log.h"
 #include "PlatformApplication.h"
 #include "MobileGraphics.h"
 #import <QuartzCore/CADisplayLink.h>
 #import <UIKit/UIKit.h>
 #include <exception>
+#include <filesystem>
 
 @interface LibeViewController : UIViewController
 {
@@ -29,10 +32,12 @@ static void Dispatch(LibeViewController* controller, Callback callback) noexcept
     }
     catch (const std::exception& error)
     {
+        libe::detail::LogException(u"Frame callback failed", error.what(), u"Launch");
         NSLog(@"libe Frame callback failed: %s", error.what());
     }
     catch (...)
     {
+        libe::Log::Error(u"Unknown frame callback failure", u"Launch");
         NSLog(@"libe Unknown frame callback failure");
     }
     [controller disconnect];
@@ -194,6 +199,7 @@ static void Dispatch(LibeViewController* controller, Callback callback) noexcept
 
 - (void)sceneDidBecomeActive:(UIScene*)scene
 {
+    libe::Log::Info(u"Active", u"Launch");
     NSLog(@"libe Active");
     [self.controller activate];
 }
@@ -206,6 +212,7 @@ static void Dispatch(LibeViewController* controller, Callback callback) noexcept
 - (void)sceneDidEnterBackground:(UIScene*)scene
 {
     [self.controller releaseGraphics];
+    libe::Log::Info(u"Background", u"Launch");
     NSLog(@"libe Background");
 }
 
@@ -240,6 +247,13 @@ int main(int argc, char* argv[])
 {
     @autoreleasepool
     {
+        NSURL* library = [NSFileManager.defaultManager URLsForDirectory:NSLibraryDirectory inDomains:NSUserDomainMask].firstObject;
+        if (library)
+        {
+            libe::detail::StartLogFile(std::filesystem::path(library.fileSystemRepresentation) /
+                NSBundle.mainBundle.executablePath.lastPathComponent.fileSystemRepresentation);
+        }
+        libe::Log::Info(u"Application starting", u"Launch");
         return UIApplicationMain(argc, argv, nil, NSStringFromClass([LibeAppDelegate class]));
     }
 }
