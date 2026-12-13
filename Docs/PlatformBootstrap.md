@@ -53,6 +53,54 @@ failure is logged and the editor continues to open.
 
 The Target's `entryModule` remains the product module (`libe.EditorEngine`), preserving executable output ownership and Target-file IDE placement. Launch is a reusable Runtime dependency, not a separate editor target. Its `LinkWholeArchive` rule prevents the archive's native entry functions from being omitted; full inclusion is scoped to Launch, with standard CRT initialization intact. The window opens at 1280x720. It uses `libeEngine Editor` by default and `<Project Name> - Editor` after managed startup opens a game manifest. Managed startup supplies the title through `ScriptApplication.WindowTitle` before native window creation. The editor now supports scene rendering, widgets, input and multiple windows. Per-window DPI selection and coordinate handling are described in [SlateCore.md](SlateCore.md#window-dpi). Native Wayland and mobile lifecycle integration remain future work.
 
+## Logging and the editor Console
+
+Use the Core header `Log.h` in native game or engine code. Each call borrows
+UTF-16 views and the host copies the text before returning. The optional
+second argument is a category and defaults to `Game`.
+
+```cpp
+#include "Log.h"
+#include "String_.h"
+
+void ReportLoad(int count)
+{
+    libe::Log::Info(libe::String::Format(u"Loaded {} objects", count));
+    libe::Log::Warning(u"Using default settings", u"Config");
+    libe::Log::Error(u"Save could not be opened", u"Storage");
+}
+```
+
+Calls from worker threads and Windows reloadable game DLLs use the same
+process history. Launch starts a UTF-8 file before managed startup, including
+any retained early messages. Each run gets a new file under `Logs/` next to
+the executable. When that directory cannot be opened, Launch tries
+`libe/Logs/` in the system temporary directory. File names include the
+executable stem, UTC date and time, and a random suffix. Each line includes
+UTC time with milliseconds, level, category and message. Backslashes are
+doubled. C0 controls and lone surrogates use `\uXXXX` escapes. File failures
+report to stderr and leave in-memory logging available. Calls serialize
+and flush synchronously, so avoid high-frequency logging in frame loops.
+There is no automatic cleanup of old files.
+
+Open **Window > Console** in the editor. By default the tab shares the
+Project dock. It can be moved, detached and restored with the layout.
+The list follows new entries until you scroll up. Scroll to the bottom to
+resume. Select a row to inspect its time and wrapped text, scroll within
+the details to read more, and select the row again to close the details.
+The detail preview shows up to 8,192 UTF-16 units per field.
+The three level buttons show counts and toggle visibility. Collapse
+groups consecutive visible entries with identical level, category and
+message. Clear hides the current history in this window. The process
+retains the latest 2,000 entries and the file keeps all messages written
+during the run, including repeats and filtered entries.
+
+Launch status and failures, scene EndPlay errors, PIE transitions and failures,
+asset refresh issues and editor scene status use this path. Other writes to
+stdout, stderr and managed Console are independent. Standalone players and
+dedicated servers write files without creating a Console window. PIE shares
+the editor process and its log.
+
 ## Dedicated server
 
 [Server targets](BuildTool.md#build-a-dedicated-server) use the console entry

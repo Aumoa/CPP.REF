@@ -4,6 +4,8 @@
 #include "BuildSettingsWindow.h"
 #include "EditorWindowHost.h"
 #include "GpuProfilerWindow.h"
+#include "ConsoleWindow.h"
+#include "Log.h"
 #include "RenderSettingsWindow.h"
 #include "ComponentInspector.h"
 #include "DockLayout.h"
@@ -161,6 +163,7 @@ namespace libe
         const String kProjectId(u"libe.project");
         const String kBuildSettingsId(u"libe.build-settings");
         const String kRenderSettingsId(u"libe.render-settings");
+        const String kConsoleId(u"libe.console");
         const String kGpuProfilerId(u"libe.gpu-profiler");
 
         struct MenuItem
@@ -248,6 +251,9 @@ namespace libe
             },
             {
                 "Rendering Settings", MenuCommand::ShowWindow, &kRenderSettingsId,
+            },
+            {
+                "Console", MenuCommand::ShowWindow, &kConsoleId,
             },
         };
 
@@ -732,6 +738,9 @@ namespace libe
                     m_renderSettingsWindow = MakeShared<RenderSettingsWindow>(engine, font);
                     groups.back()->Register(kRenderSettingsId, String(u"Rendering Settings"),
                         m_renderSettingsWindow.AsRef(), m_renderSettingsWindow->CreateContent());
+                    m_console = MakeShared<ConsoleWindow>(font, GetEditorFallbackFonts());
+                    auto* projectGroup = GetDockGroup(*m_project);
+                    (projectGroup ? projectGroup : groups.back().Get())->Register(kConsoleId, String(u"Console"), m_console.AsRef());
                     m_gpuProfilerWindow = MakeShared<GpuProfilerWindow>(engine.GetGpuProfiler());
                     groups.back()->Register(kGpuProfilerId, String(u"GPU Profiler"),
                         m_gpuProfilerWindow.AsRef(), m_gpuProfilerWindow->CreateContent());
@@ -1192,6 +1201,13 @@ namespace libe
                                 capture.Mouse = true;
                                 m_paintDirty = true;
                             }
+                            else if (m_console && IsActiveTab(*m_console) && IsInLayout(*m_console, *layout) &&
+                                m_console->ContainsPoint(x, y))
+                            {
+                                m_console->Click(x, y);
+                                m_editorClick = true;
+                                capture.Mouse = true;
+                            }
                             else if (BeginTabPress(x, y) || ClickRenderSettings(x, y) || ClickBuildSettings(x, y) || ClickProjectBrowser(x, y) ||
                                 ClickRegion(button->X, button->Y) ||
                                 ClickSceneView(button->X, button->Y))
@@ -1532,6 +1548,10 @@ namespace libe
                 const InputState& input, float deltaTime)
             {
                 m_views.clear();
+                if (m_console && IsActiveTab(*m_console) && IsInLayout(*m_console, root))
+                {
+                    m_console->Refresh();
+                }
                 const bool profiling = m_gpuProfilerWindow && IsActiveTab(*m_gpuProfilerWindow) &&
                     (&application == m_mainApplication || IsInLayout(*m_gpuProfilerWindow, root));
                 auto mode = m_playScene || profiling ? OverlayFrameMode::Continuous : OverlayFrameMode::Idle;
@@ -2013,10 +2033,12 @@ namespace libe
                 }
                 catch (const std::exception& error)
                 {
+                    detail::LogException(u"Play In Editor failed", error.what(), u"PIE");
                     std::fprintf(stderr, "Play In Editor stopped after %s failed: %s\n", operation, error.what());
                 }
                 catch (...)
                 {
+                    Log::Error(u"Play In Editor failed with an unknown exception", u"PIE");
                     std::fprintf(stderr, "Play In Editor stopped after %s failed: unknown exception\n", operation);
                 }
 
@@ -2033,6 +2055,7 @@ namespace libe
                     if (m_playScene)
                     {
                         m_playScene->EndPlay();
+                        Log::Info(u"Play stopped", u"PIE");
                     }
                     m_playSession.reset();
                     m_engine->SetSimulationScene(nullptr);
@@ -2094,6 +2117,7 @@ namespace libe
                     scene = m_nativeGamePlay.Start(*source, unsupportedType, m_scriptActorFactory.Get(), usedPreviousGameDll);
                     if (!scene)
                     {
+                        Log::Error(String(u"Cannot play: ") + unsupportedType, u"PIE");
                         m_playErrorLabel->SetText(String(u"Cannot play: ") + unsupportedType);
                         return;
                     }
@@ -2112,11 +2136,13 @@ namespace libe
                     m_engine->SetSimulationScene(scene);
                     if (usedPreviousGameDll)
                     {
+                        Log::Warning(u"Playing with the previous native game DLL", u"PIE");
                         m_playErrorLabel->SetText(String(u"Playing with the previous native game DLL"));
                     }
                     m_playScene = std::move(scene);
                     m_gameViewKeyboardFocused = true;
                     m_nativeGamePlay.Commit();
+                    Log::Info(u"Play started", u"PIE");
                 }
                 catch (const std::exception& error)
                 {
@@ -2128,6 +2154,7 @@ namespace libe
                     m_engine->SetSimulationScene(nullptr);
                     scene.Destroy();
                     m_nativeGamePlay.Stop();
+                    detail::LogException(u"Could not start Play In Editor", error.what(), u"PIE");
                     std::fprintf(stderr, "Could not start Play In Editor: %s\n", error.what());
                     m_playErrorLabel->SetText(String(u"Could not start Play In Editor"));
                 }
@@ -2141,6 +2168,7 @@ namespace libe
                     m_engine->SetSimulationScene(nullptr);
                     scene.Destroy();
                     m_nativeGamePlay.Stop();
+                    Log::Error(u"Could not start Play In Editor: unknown exception", u"PIE");
                     std::fprintf(stderr, "Could not start Play In Editor: unknown exception\n");
                     m_playErrorLabel->SetText(String(u"Could not start Play In Editor"));
                 }
@@ -3093,6 +3121,7 @@ namespace libe
                     }, directory / "Shaders");
                     for (const auto& issue : assets->Refresh())
                     {
+                        detail::LogException(u"Asset refresh", issue, u"Assets");
                         PlatformProcess::WriteError(issue);
                     }
                 }
@@ -3155,6 +3184,7 @@ namespace libe
             {
                 for (const auto& issue : m_assets->Refresh())
                 {
+                    detail::LogException(u"Asset refresh", issue, u"Assets");
                     PlatformProcess::WriteError(issue);
                 }
                 if (m_buildSettings)
@@ -3164,8 +3194,20 @@ namespace libe
                 }
             }
 
-            void SetSceneStatus(const String& status, bool isError = false)
+            void SetSceneStatus(const String& status, bool isError = false, const std::exception* error = nullptr)
             {
+                if (error)
+                {
+                    detail::LogException(status, error->what(), u"Editor");
+                }
+                else if (isError)
+                {
+                    Log::Error(status, u"Editor");
+                }
+                else if (!status.IsEmpty())
+                {
+                    Log::Info(status, u"Editor");
+                }
                 m_project->GetBrowser().SetSceneStatus(status);
                 m_sceneStatusIsError = isError;
                 m_paintDirty = true;
@@ -3477,7 +3519,7 @@ namespace libe
             void ReportSceneError(const char16_t* status, const std::exception& error)
             {
                 PlatformProcess::WriteError(error.what());
-                SetSceneStatus(String(status), true);
+                SetSceneStatus(String(status), true, &error);
             }
 
             void HandleSceneCommand(SceneCommand action, std::filesystem::path path = {})
@@ -5455,6 +5497,7 @@ namespace libe
             SharedPtr<BuildSettingsWindow> m_buildSettings;
             bool m_buildSettingsHasWindow = false;
             SharedPtr<GpuProfilerWindow> m_gpuProfilerWindow;
+            SharedPtr<ConsoleWindow> m_console;
             SharedPtr<RenderSettingsWindow> m_renderSettingsWindow;
             std::shared_ptr<AssetRegistry> m_assets;
             bool m_refreshing = false;
