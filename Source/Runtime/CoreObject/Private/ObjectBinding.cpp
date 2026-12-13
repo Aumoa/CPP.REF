@@ -1,4 +1,5 @@
 #include "ObjectBinding.h"
+#include "Log.h"
 #include "NativeTypeBinding.h"
 #include "TaskBinding.h"
 #include <atomic>
@@ -13,6 +14,26 @@ namespace libe
 {
     namespace
     {
+        // Independent of owner-thread object state. Copy both views in Core before returning to C#.
+        void WriteLog(uint32_t level, const char16_t* text, uint32_t length,
+            const char16_t* name, uint32_t nameLength) noexcept
+        {
+            const std::u16string_view message(text, length);
+            const std::u16string_view category(name, nameLength);
+            switch (level)
+            {
+            case 0:
+                Log::Info(message, category);
+                break;
+            case 1:
+                Log::Warning(message, category);
+                break;
+            case 2:
+                Log::Error(message, category);
+                break;
+            }
+        }
+
         struct Lease
         {
             SharedPtr<Object> Value;
@@ -547,9 +568,9 @@ namespace libe
             state.Methods = methods;
             static const NativeObjectApi api
             {
-                sizeof(NativeObjectApi), 11, Start, Create, IsAlive, Destroy, Release, Collect, Stop, ErrorMessage,
+                sizeof(NativeObjectApi), 12, Start, Create, IsAlive, Destroy, Release, Collect, Stop, ErrorMessage,
                 ResolveMethod, InvokeMethod, GetInfo, ResolveType, CreateManaged, ManagedError, ReadTask, TakeTaskSignals,
-                CreateCancellation, Cancel, ReleaseCancellation,
+                CreateCancellation, Cancel, ReleaseCancellation, WriteLog,
             };
             return &api;
         }

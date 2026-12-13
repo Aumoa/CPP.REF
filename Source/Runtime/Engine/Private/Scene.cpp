@@ -1,4 +1,6 @@
 #include "Scene.h"
+#include "Log.h"
+#include "Internal/LogHistory.h"
 
 #include "AssetRegistry.h"
 #include "SceneSimulation.h"
@@ -180,10 +182,12 @@ namespace libe
                 }
                 catch (const std::exception& error)
                 {
+                    detail::LogException(u"EndPlay failed", error.what(), u"Scene");
                     std::fprintf(stderr, "EndPlay failed: %s\n", error.what());
                 }
                 catch (...)
                 {
+                    Log::Error(u"EndPlay failed.", u"Scene");
                     std::fputs("EndPlay failed.\n", stderr);
                 }
             }

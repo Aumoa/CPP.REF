@@ -291,13 +291,10 @@ namespace libe
         std::span<const PostProcessView> views, float manualStops, float deltaTime) const
     {
         const float seconds = std::clamp(deltaTime, 0.0f, kMaxAdaptationFrameSeconds);
-        const RhiDrawConstants adapt
-        {
-            0, 0, 0, 0,
-            std::clamp(manualStops, ToneMappingSettings::kMinExposureStops, ToneMappingSettings::kMaxExposureStops),
-            ToneMappingSettings::kMinExposureStops, ToneMappingSettings::kMaxExposureStops,
-            -std::expm1(-kDarkAdaptationRate * seconds), -std::expm1(-kBrightAdaptationRate * seconds),
-        };
+        const float darkBlend = -std::expm1(-kDarkAdaptationRate * seconds);
+        const float brightBlend = -std::expm1(-kBrightAdaptationRate * seconds);
+        const float initialStops = std::clamp(manualStops,
+            ToneMappingSettings::kMinExposureStops, ToneMappingSettings::kMaxExposureStops);
         passes[0].Target = m_exposure.Meter;
         passes[1].Target = m_exposure.Next;
         passes[2].Target = m_exposure.History;
@@ -324,7 +321,12 @@ namespace libe
             passes[1].Commands.push_back(RhiDrawCommand
             {
                 .Pipeline = m_exposure.AdaptPipeline,
-                .Constants = adapt,
+                .Constants =
+                {
+                    0, 0, 0, 0,
+                    initialStops, ToneMappingSettings::kMinExposureStops, ToneMappingSettings::kMaxExposureStops,
+                    view.SnapExposure ? 1.0f : darkBlend, view.SnapExposure ? 1.0f : brightBlend,
+                },
                 .ConstantCount = 9,
                 .VertexCount = 3,
                 .Viewport = RhiViewport(view.ExposureSlot, 0, 1, 1),

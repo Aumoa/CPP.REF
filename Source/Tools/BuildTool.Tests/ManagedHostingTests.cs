@@ -47,7 +47,29 @@ public sealed class ManagedHostingTests
         {
             Executable = Path.Combine(package, "test.Entry", Path.GetFileName(binary)),
         };
+        var logs = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(packaged.Executable)!, "Logs"));
+        string Seed(string name, int ageDays)
+        {
+            var file = Path.Combine(logs.FullName, name);
+            File.WriteAllText(file, "previous session");
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddDays(-ageDays));
+            return file;
+        }
+
+        var expired = Seed("test.Entry-20250101-010203-deadbeef.log", 31);
+        var recent = Seed("test.Entry-20250101-010203-00000001.log", 29);
+        var other = Seed("test.Other-20250101-010203-deadbeef.log", 31);
+        var unrelated = Seed("test.Entry-not-a-session.log", 31);
         var ran = await packaged.RunAsync(token);
+        Assert.False(File.Exists(expired));
+        Assert.True(File.Exists(recent) && File.Exists(other) && File.Exists(unrelated));
+        var session = Assert.Single(logs.GetFiles(), file => file.FullName != recent &&
+            file.FullName != other && file.FullName != unrelated);
+        var lines = await File.ReadAllLinesAsync(session.FullName, token);
+        Assert.Equal(3, lines.Length);
+        Assert.EndsWith(@"[Info] [Game] 시작\u0000😀", lines[0]);
+        Assert.EndsWith("[Warning] [Loading] Worker", lines[1]);
+        Assert.EndsWith("[Error] [Save] Failed", lines[2]);
         Assert.Contains("C# constructed a native Marker.", ran);
         Assert.Contains("Host lifecycle passed.", ran);
         Assert.Empty(Directory.EnumerateFiles(package, "*.pdb", SearchOption.AllDirectories));
@@ -131,6 +153,9 @@ public sealed class ManagedHostingTests
 
             public static void Start()
             {
+                libe.Log.Info("시작\0😀");
+                Task.Run(() => libe.Log.Warning("Worker", "Loading")).GetAwaiter().GetResult();
+                libe.Log.Error("Failed", "Save");
                 var marker = new Marker();
                 s_held = marker;
                 if (!marker.Execute(-1, 2.75f, true))
@@ -195,6 +220,8 @@ public sealed class ManagedHostingTests
     private const string NativeMain = """
         #include "Entry.h"
         #include "ManagedHost.h"
+        #include "Internal/LogHistory.h"
+        #include "PlatformProcess.h"
         #include <cstdio>
         #include <string_view>
 
@@ -219,6 +246,7 @@ public sealed class ManagedHostingTests
             demo::Owner = std::this_thread::get_id();
             try
             {
+                libe::detail::StartLogFile(libe::PlatformProcess::GetExecutablePath());
                 const auto* objects = LibeGetObjectBindingApi();
                 const libe::ManagedApplicationDesc desc
                 {
@@ -228,6 +256,17 @@ public sealed class ManagedHostingTests
                 if (status != 0 || demo::Created != 1 || demo::Destroyed != 1 || demo::WrongThread != 0)
                 {
                     return 3;
+                }
+
+                const auto entries = libe::detail::ReadLogAfter(0);
+                using libe::detail::LogLevel;
+                if (entries.size() != 3 || entries[0].Level != LogLevel::Info ||
+                    entries[0].Category.View() != u"Game" || entries[0].Message.View() != std::u16string_view(u"시작\0😀", 5) ||
+                    entries[1].Level != LogLevel::Warning || entries[1].Category.View() != u"Loading" ||
+                    entries[1].Message.View() != u"Worker" || entries[2].Level != LogLevel::Error ||
+                    entries[2].Category.View() != u"Save" || entries[2].Message.View() != u"Failed")
+                {
+                    return 5;
                 }
 
                 std::puts("Host lifecycle passed.");

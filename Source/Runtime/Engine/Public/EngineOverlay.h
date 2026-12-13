@@ -23,6 +23,14 @@ namespace libe
         std::optional<uint8_t> ExposureSlot = std::nullopt;
         // A frame shares captured material values (and deformed ray geometry) across its views.
         std::optional<float> AnimationPreviewSeconds = std::nullopt;
+        bool SnapExposure = false;
+    };
+
+    enum class OverlayFrameMode
+    {
+        Continuous,
+        Redraw,
+        Idle,
     };
 
     // Optional application UI composed by Engine over the frame clear.
@@ -43,6 +51,15 @@ namespace libe
         virtual std::span<const OverlayView> UpdateViews(const InputState&, float)
         {
             return {};
+        }
+        // On-demand overlays coalesce owner-thread requests across all their windows.
+        virtual void RequestRedraw() noexcept
+        {
+        }
+        // Queried after UpdateViews. Idle preserves the last image unless the host needs a repaint.
+        virtual OverlayFrameMode GetFrameMode() const noexcept
+        {
+            return OverlayFrameMode::Continuous;
         }
         virtual SharedPtr<const Actor> GetOutlinedActor() const noexcept
         {

@@ -37,9 +37,12 @@ namespace libe
         {
             u"GBuffer", u"Shadow", u"AO", u"Reflection", u"Transparency", u"Scene composition",
             u"Tone Mapping", u"Anti-aliasing", u"Overlays / Slate",
-            u"Shadow refinement", u"Total GPU",
+            u"Shadow refinement", u"Vertex deformation", u"BLAS build / update", u"TLAS build",
+            u"Ray surface copy", u"Total GPU",
+            u"CPU encode", u"  Ray table build", u"  Ray table upload",
+            u"CPU submit", u"CPU Present", u"CPU fence wait",
         };
-        static_assert(names.size() == kGpuPassCount);
+        static_assert(names.size() == kGpuPassCount + kCpuPassCount);
         for (std::size_t index = 0; index < names.size(); ++index)
         {
             const auto row = MakeShared<HorizontalBox>();
@@ -95,10 +98,11 @@ namespace libe
         }
         m_nextRefresh = now + std::chrono::milliseconds(250);
         const auto timings = m_profiler->Read();
-        for (std::size_t index = 0; index < kGpuPassCount; ++index)
+        for (std::size_t index = 0; index < m_values.size(); ++index)
         {
-            m_values[index]->SetText(timings.Milliseconds[index]
-                ? String::Format(u"{:.3f} ms", *timings.Milliseconds[index]) : String(u"--"));
+            const auto& time = index < kGpuPassCount ? timings.Milliseconds[index] :
+                timings.CpuMilliseconds[index - kGpuPassCount];
+            m_values[index]->SetText(time ? String::Format(u"{:.3f} ms", *time) : String(u"--"));
         }
         m_status->SetText(!timings.IsSupported ? String(u"Per-pass GPU counters are not supported.") :
             (timings.SampleNumber == 0 ? String(u"Waiting for GPU samples") :

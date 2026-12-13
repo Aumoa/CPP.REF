@@ -37,7 +37,7 @@ On desktop, a PlatformApplication owns one resizable top-level window and is con
 
 Windows registers a window class and uses a Win32 message procedure. A close request ends the engine loop, after which shutdown destroys the window. Linux opens an X11 connection and uses WM_PROTOCOLS/WM_DELETE_WINDOW for a normal window-manager close. It publishes the UTF-8 title and process ID, and waits on the X connection when idle. No display produces an explanatory error and exit code 1.
 
-Engine opens the window, then initializes the selected RHI device, graphics queue and swapchain using a borrowed WindowSurface. It closes the window if graphics initialization fails, and destroys the swapchain before the device and window. See [RHI initialization](Graphics.md). Engine keeps Initialize, Tick, and Shutdown separate. Tick clears the frame and paints the editor workspace continuously while visible, without an engine frame-rate cap. Windows uses DXGI sync interval zero; Vulkan prefers supported IMMEDIATE, then MAILBOX, then FIFO; macOS disables Metal layer display synchronization. At zero drawable extent it waits for window events and resets the simulation timer on resume; this is not a general frame scheduler. Mobile display callbacks drive the same simulation and frame capture. A native Wayland implementation is not present; WSLg displays the X11 backend through its X server integration.
+Engine opens the window, then initializes the selected RHI device, graphics queue and swapchain using a borrowed WindowSurface. It closes the window if graphics initialization fails, and destroys the swapchain before the device and window. See [RHI initialization](Graphics.md). Engine keeps Initialize, Tick, and Shutdown separate. The [editor redraw policy](Graphics.md#editor-redraws) keeps static windows idle and renders PIE continuously without an engine frame-rate cap. The owner thread uses a bounded native event wait when all visible windows are idle. OS repaint notifications are coalesced separately from input. Windows uses DXGI sync interval zero; Vulkan prefers supported IMMEDIATE, then MAILBOX, then FIFO; macOS disables Metal layer display synchronization. At zero drawable extent it waits for window events and resets the simulation timer on resume; this is not a general frame scheduler. Mobile display callbacks drive the same simulation and frame capture on every drawable frame. A native Wayland implementation is not present; WSLg displays the X11 backend through its X server integration.
 
 Launch owns the native entry points, common startup/engine loop, and exception-to-exit-code boundary. Windows GUI targets select `Launch/Entry/Windows/Main.cpp` (wWinMain); Windows console targets, Linux and macOS select `Launch/Entry/Console/Main.cpp` (main). Its rules use both `BuildContext.Platform` and `BuildContext.OutputKind`, rather than checking a product name.
 
@@ -149,6 +149,78 @@ logged and disconnect graphics without unwinding through UIKit.
 The controller scales view-local UIKit touch points by the view's display
 scale. The [development app](NativeBuild.md#ios-development-app) shares
 Android's frame and touch contract. It has no persistent game state.
+
+## Logging and the editor Console
+
+Use the Core header `Log.h` in native game or engine code. Each call borrows
+UTF-16 views and the host copies the text before returning. The optional
+second argument is a category and defaults to `Game`.
+
+```cpp
+#include "Log.h"
+#include "String_.h"
+
+void ReportLoad(int count)
+{
+    libe::Log::Info(libe::String::Format(u"Loaded {} objects", count));
+    libe::Log::Warning(u"Using default settings", u"Config");
+    libe::Log::Error(u"Save could not be opened", u"Storage");
+}
+```
+
+C# scripts use the same process history, file and category default. Calls
+are available from managed startup through binding session disposal, including
+on worker threads. Supply non-null strings.
+
+```csharp
+libe.Log.Info($"Loaded {count} objects");
+libe.Log.Warning("Using default settings", "Config");
+libe.Log.Error("Save could not be opened", "Storage");
+```
+
+Rebuild the native host and managed assemblies together for [binding ABI 12](Bindings.md#managed-logging).
+
+Calls from worker threads and Windows reloadable game DLLs use the same
+process history. Launch starts a UTF-8 file before managed startup, including
+any retained early messages. Each run gets a new file under `Logs/` next to
+the executable. When that directory cannot be opened, Launch tries
+`libe/Logs/` in the system temporary directory. File names include the
+executable name (without the Windows .exe extension), UTC date and time,
+and a random suffix. Each line includes
+UTC time with milliseconds, level, category and message. Backslashes are
+doubled. C0 controls and lone surrogates use `\uXXXX` escapes. File failures
+report to stderr and leave in-memory logging available. Calls serialize
+and flush synchronously, so avoid high-frequency logging in frame loops.
+
+After opening a new file, the engine removes session logs last modified more
+than 30 days ago from the same directory. Only regular files matching the
+same product name and exact timestamp and suffix format are eligible.
+It skips symlinks, the current file, and files held open by other engine
+sessions. Unix writers use advisory locks. Older Unix builds did not hold
+these locks, and their shortened names for dotted products are left alone.
+Cleanup is best effort and runs once per launch.
+
+Set `LIBE_LOG_RETENTION_DAYS` in the process environment before startup.
+Values from 1 to 36500 set the age in days. Set it to 0 to disable deletion.
+Invalid values also disable cleanup. The variable affects file retention only.
+
+Open **Window > Console** in the editor. By default the tab shares the
+Project dock. It can be moved, detached and restored with the layout.
+The list follows new entries until you scroll up. Scroll to the bottom to
+resume. Select a row to inspect its time and wrapped text, scroll within
+the details to read more, and select the row again to close the details.
+The detail preview shows up to 8,192 UTF-16 units per field.
+The three level buttons show counts and toggle visibility. Collapse
+groups consecutive visible entries with identical level, category and
+message. Clear hides the current history in this window. The process
+retains the latest 2,000 entries and the file keeps all messages written
+during the run, including repeats and filtered entries.
+
+Launch status and failures, scene EndPlay errors, PIE transitions and failures,
+asset refresh issues and editor scene status use this path. Other writes to
+stdout, stderr and managed Console are independent. Standalone players and
+dedicated servers write files without creating a Console window. PIE shares
+the editor process and its log.
 
 ## Dedicated server
 

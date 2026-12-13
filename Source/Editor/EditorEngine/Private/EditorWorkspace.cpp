@@ -4,6 +4,8 @@
 #include "BuildSettingsWindow.h"
 #include "EditorWindowHost.h"
 #include "GpuProfilerWindow.h"
+#include "ConsoleWindow.h"
+#include "Log.h"
 #include "RenderSettingsWindow.h"
 #include "ComponentInspector.h"
 #include "DockLayout.h"
@@ -161,6 +163,7 @@ namespace libe
         const String kProjectId(u"libe.project");
         const String kBuildSettingsId(u"libe.build-settings");
         const String kRenderSettingsId(u"libe.render-settings");
+        const String kConsoleId(u"libe.console");
         const String kGpuProfilerId(u"libe.gpu-profiler");
 
         struct MenuItem
@@ -248,6 +251,9 @@ namespace libe
             },
             {
                 "Rendering Settings", MenuCommand::ShowWindow, &kRenderSettingsId,
+            },
+            {
+                "Console", MenuCommand::ShowWindow, &kConsoleId,
             },
         };
 
@@ -732,6 +738,9 @@ namespace libe
                     m_renderSettingsWindow = MakeShared<RenderSettingsWindow>(engine, font);
                     groups.back()->Register(kRenderSettingsId, String(u"Rendering Settings"),
                         m_renderSettingsWindow.AsRef(), m_renderSettingsWindow->CreateContent());
+                    m_console = MakeShared<ConsoleWindow>(font, GetEditorFallbackFonts());
+                    auto* projectGroup = GetDockGroup(*m_project);
+                    (projectGroup ? projectGroup : groups.back().Get())->Register(kConsoleId, String(u"Console"), m_console.AsRef());
                     m_gpuProfilerWindow = MakeShared<GpuProfilerWindow>(engine.GetGpuProfiler());
                     groups.back()->Register(kGpuProfilerId, String(u"GPU Profiler"),
                         m_gpuProfilerWindow.AsRef(), m_gpuProfilerWindow->CreateContent());
@@ -893,7 +902,7 @@ namespace libe
                     },
                     .Origin =
                     {
-                        0, toolbarHeight * dpiScale,
+                        0, bounds.Y * dpiScale,
                     },
                     .Scale = dpiScale,
                     .ClipRect =
@@ -926,6 +935,16 @@ namespace libe
                 }
             }
 
+            virtual void RequestRedraw() noexcept override
+            {
+                // An edit can change a view in a different window, even one polled earlier.
+                m_redrawRequested = true;
+                for (auto& window : m_floatingWindows)
+                {
+                    window->RedrawRequested = true;
+                }
+            }
+
             virtual InputCapture HandleInput(std::span<const PlatformEvent> events) override
             {
                 PollRefresh();
@@ -950,6 +969,16 @@ namespace libe
             {
                 m_inputLayout = &layout;
                 m_inputApplication = &application;
+                // Passive pointer movement only needs a redraw if hover feedback changes.
+                if (!events.empty() && (m_editorClick || m_tabDrag || m_outlinerDrag || m_projectAssetDrag ||
+                    !m_captured.IsExpired() || m_properties->GetEditor().IsDragging() || WantsMouseLook(*layout) ||
+                    std::ranges::any_of(events, [](const PlatformEvent& event)
+                    {
+                        return !std::holds_alternative<MouseMoveEvent>(event);
+                    })))
+                {
+                    RequestRedraw();
+                }
                 if (!events.empty() && m_pointerApplication != &application)
                 {
                     CancelOutlinerDrag();
@@ -1054,6 +1083,7 @@ namespace libe
 
                     if (!m_playScene && IsSceneView() && m_sceneView->HandleGizmoInput(event, capture, m_sceneEdits))
                     {
+                        RequestRedraw();
                         if (const auto* move = std::get_if<MouseMoveEvent>(&event))
                         {
                             m_pointer = *move;
@@ -1170,6 +1200,13 @@ namespace libe
                                 m_captured = splitter->AsRef().AsPtr();
                                 capture.Mouse = true;
                                 m_paintDirty = true;
+                            }
+                            else if (m_console && IsActiveTab(*m_console) && IsInLayout(*m_console, *layout) &&
+                                m_console->ContainsPoint(x, y))
+                            {
+                                m_console->Click(x, y);
+                                m_editorClick = true;
+                                capture.Mouse = true;
                             }
                             else if (BeginTabPress(x, y) || ClickRenderSettings(x, y) || ClickBuildSettings(x, y) || ClickProjectBrowser(x, y) ||
                                 ClickRegion(button->X, button->Y) ||
@@ -1477,7 +1514,29 @@ namespace libe
             virtual std::span<const OverlayView> UpdateViews(const InputState& input, float deltaTime) override
             {
                 Arrange(m_outputWidth, m_outputHeight, m_dpiScale);
-                return UpdateWindowViews(*m_root, *m_mainApplication, input, deltaTime);
+                if (m_gpuProfilerWindow)
+                {
+                    m_gpuProfilerWindow->Refresh();
+                }
+                RefreshProperties();
+                if (m_root->HasPendingLayout())
+                {
+                    m_root->Arrange(m_root->GetBounds());
+                    m_paintDirty = true;
+                }
+                m_paintDirty |= ConsumeLayoutPaintChange(*m_root);
+                m_frameMode = UpdateWindowViews(*m_root, *m_mainApplication, input, deltaTime);
+                if (m_frameMode == OverlayFrameMode::Idle && (m_redrawRequested || m_paintDirty || m_root->HasPendingPaint()))
+                {
+                    m_frameMode = OverlayFrameMode::Redraw;
+                }
+                m_redrawRequested = false;
+                return m_views;
+            }
+
+            virtual OverlayFrameMode GetFrameMode() const noexcept override
+            {
+                return m_frameMode;
             }
 
             virtual SharedPtr<const Actor> GetOutlinedActor() const noexcept override
@@ -1485,20 +1544,37 @@ namespace libe
                 return m_playScene ? nullptr : m_selection.GetActor();
             }
 
-            std::span<const OverlayView> UpdateWindowViews(const Widget& root, const PlatformApplication& application,
+            OverlayFrameMode UpdateWindowViews(const Widget& root, const PlatformApplication& application,
                 const InputState& input, float deltaTime)
             {
                 m_views.clear();
+                if (m_console && IsActiveTab(*m_console) && IsInLayout(*m_console, root))
+                {
+                    m_console->Refresh();
+                }
+                const bool profiling = m_gpuProfilerWindow && IsActiveTab(*m_gpuProfilerWindow) &&
+                    (&application == m_mainApplication || IsInLayout(*m_gpuProfilerWindow, root));
+                auto mode = m_playScene || profiling ? OverlayFrameMode::Continuous : OverlayFrameMode::Idle;
                 if (IsActiveTab(*m_sceneView) && IsInLayout(*m_sceneView, root))
                 {
                     const auto pointer = m_pointerApplication == &application && m_pointer && !m_menu && !m_tabDrag
                         ? std::optional(Vector2f(m_pointer->X, m_pointer->Y)) : std::nullopt;
                     const auto selected = m_playScene ? nullptr : m_selection.GetActor();
                     bool changed = false;
+                    const auto previousPosition = m_sceneView->GetCameraPose().Position;
                     const InputState noInput;
                     if (auto view = m_sceneView->UpdateView(IsPackageModalOpen() ? noInput : input,
                         deltaTime, selected, pointer, !m_playScene, changed))
                     {
+                        if (!m_playScene && m_sceneView->IsAnimationPreviewPlaying())
+                        {
+                            mode = OverlayFrameMode::Continuous;
+                        }
+                        else if (mode == OverlayFrameMode::Idle && previousPosition != m_sceneView->GetCameraPose().Position)
+                        {
+                            mode = OverlayFrameMode::Redraw;
+                        }
+                        view->SnapExposure = !m_playScene && !m_sceneView->IsAnimationPreviewPlaying();
                         m_views.push_back(std::move(*view));
                     }
                     if (changed)
@@ -1513,9 +1589,8 @@ namespace libe
                     m_gameViewApplication = &application;
                     bool changed = false;
                     if (auto view = m_gameView->UpdateView(scene, changed))
-
                     {
-                        m_gameViewApplication = &application;
+                        view->SnapExposure = !m_playScene;
                         m_views.push_back(std::move(*view));
                     }
                     if (changed)
@@ -1524,24 +1599,12 @@ namespace libe
                         m_paintDirty = true;
                     }
                 }
-                return m_views;
+                return mode;
             }
 
             virtual std::span<const SlateColorRect> Paint() override
             {
-                if (m_gpuProfilerWindow)
-                {
-                    m_gpuProfilerWindow->Refresh();
-                }
-                RefreshProperties();
-                if (m_root->HasPendingLayout())
-                {
-                    m_root->Arrange(m_root->GetBounds());
-                    m_paintDirty = true;
-                }
-                m_paintDirty |= ConsumeLayoutPaintChange(*m_root);
                 if (m_paintDirty || m_root->HasPendingPaint() || m_playScene)
-
                 {
                     PaintWindow(*m_root, *m_mainApplication, m_draws);
                     m_paintDirty = false;
@@ -1652,6 +1715,7 @@ namespace libe
                 {
                     if (m_buildSettings->PollBuild())
                     {
+                        RequestRedraw();
                         m_paintDirty = true;
                         if (m_mainApplication->HasWindow())
                         {
@@ -1669,6 +1733,7 @@ namespace libe
                     auto& window = *m_floatingWindows[index];
                     if (!window.Application.PollEvents())
                     {
+                        RequestRedraw();
                         if (m_outlinerDrag && m_outlinerDrag->Source == &window.Application)
                         {
                             CancelOutlinerDrag();
@@ -1724,6 +1789,7 @@ namespace libe
                         m_properties->GetEditor().FinishEdit(false);
                         CloseMenu();
                         window.Root->ArrangeGeometry(geometry);
+                        window.RedrawRequested = true;
                         m_pointer.reset();
                     }
 
@@ -1747,14 +1813,25 @@ namespace libe
                     }
                     if (!window.IsClosing && surface.Width != 0 && surface.Height != 0)
                     {
-                        window.Root->ArrangeGeometry(geometry);
-                        const auto views = UpdateWindowViews(*window.Root, window.Application, window.Input, deltaTime);
+                        if (window.Root->HasPendingLayout())
+                        {
+                            window.Root->ArrangeGeometry(geometry);
+                            window.RedrawRequested = true;
+                        }
+                        window.RedrawRequested |= window.Application.ConsumeRedrawRequest();
+                        window.RedrawRequested |= ConsumeLayoutPaintChange(*window.Root);
+                        const auto mode = UpdateWindowViews(*window.Root, window.Application, window.Input, deltaTime);
+                        if (mode == OverlayFrameMode::Idle && !window.RedrawRequested && !window.Root->HasPendingPaint())
+                        {
+                            continue;
+                        }
+                        window.RedrawRequested = false;
                         PaintWindow(*window.Root, window.Application, window.Draws);
                         if (const auto scene = m_playScene ? m_playScene : m_scene.Lock())
                         {
                             const auto outlinedActor = GetOutlinedActor();
                             m_engine->SubmitWindowFrame(window.Renderer, CaptureRenderFrame(surface.Width, surface.Height, *scene,
-                                views, window.Draws, outlinedActor.Get(), m_engine->GetRenderSettings(), deltaTime));
+                                m_views, window.Draws, outlinedActor.Get(), m_engine->GetRenderSettings(), deltaTime));
                             presented = true;
                         }
                     }
@@ -1956,10 +2033,12 @@ namespace libe
                 }
                 catch (const std::exception& error)
                 {
+                    detail::LogException(u"Play In Editor failed", error.what(), u"PIE");
                     std::fprintf(stderr, "Play In Editor stopped after %s failed: %s\n", operation, error.what());
                 }
                 catch (...)
                 {
+                    Log::Error(u"Play In Editor failed with an unknown exception", u"PIE");
                     std::fprintf(stderr, "Play In Editor stopped after %s failed: unknown exception\n", operation);
                 }
 
@@ -1976,6 +2055,7 @@ namespace libe
                     if (m_playScene)
                     {
                         m_playScene->EndPlay();
+                        Log::Info(u"Play stopped", u"PIE");
                     }
                     m_playSession.reset();
                     m_engine->SetSimulationScene(nullptr);
@@ -2037,6 +2117,7 @@ namespace libe
                     scene = m_nativeGamePlay.Start(*source, unsupportedType, m_scriptActorFactory.Get(), usedPreviousGameDll);
                     if (!scene)
                     {
+                        Log::Error(String(u"Cannot play: ") + unsupportedType, u"PIE");
                         m_playErrorLabel->SetText(String(u"Cannot play: ") + unsupportedType);
                         return;
                     }
@@ -2055,11 +2136,13 @@ namespace libe
                     m_engine->SetSimulationScene(scene);
                     if (usedPreviousGameDll)
                     {
+                        Log::Warning(u"Playing with the previous native game DLL", u"PIE");
                         m_playErrorLabel->SetText(String(u"Playing with the previous native game DLL"));
                     }
                     m_playScene = std::move(scene);
                     m_gameViewKeyboardFocused = true;
                     m_nativeGamePlay.Commit();
+                    Log::Info(u"Play started", u"PIE");
                 }
                 catch (const std::exception& error)
                 {
@@ -2071,6 +2154,7 @@ namespace libe
                     m_engine->SetSimulationScene(nullptr);
                     scene.Destroy();
                     m_nativeGamePlay.Stop();
+                    detail::LogException(u"Could not start Play In Editor", error.what(), u"PIE");
                     std::fprintf(stderr, "Could not start Play In Editor: %s\n", error.what());
                     m_playErrorLabel->SetText(String(u"Could not start Play In Editor"));
                 }
@@ -2084,6 +2168,7 @@ namespace libe
                     m_engine->SetSimulationScene(nullptr);
                     scene.Destroy();
                     m_nativeGamePlay.Stop();
+                    Log::Error(u"Could not start Play In Editor: unknown exception", u"PIE");
                     std::fprintf(stderr, "Could not start Play In Editor: unknown exception\n");
                     m_playErrorLabel->SetText(String(u"Could not start Play In Editor"));
                 }
@@ -2339,6 +2424,7 @@ namespace libe
                 if (m_menu)
                 {
                     m_menu.reset();
+                    RequestRedraw();
                     m_paintDirty = true;
                 }
             }
@@ -2401,7 +2487,11 @@ namespace libe
                 {
                     const auto previous = m_pointer ? GetMenuRowAt(m_pointer->X, m_pointer->Y) : std::nullopt;
                     m_pointer = *move;
-                    m_paintDirty |= previous != GetMenuRowAt(move->X, move->Y);
+                    if (previous != GetMenuRowAt(move->X, move->Y))
+                    {
+                        RequestRedraw();
+                        m_paintDirty = true;
+                    }
                     return true;
                 }
                 if (const auto* key = std::get_if<KeyEvent>(&event))
@@ -2961,6 +3051,7 @@ namespace libe
                     return;
                 }
                 m_refreshing = false;
+                RequestRedraw();
                 if (state == PackageBuildState::Succeeded)
                 {
                     ApplyRefresh();
@@ -3030,6 +3121,7 @@ namespace libe
                     }, directory / "Shaders");
                     for (const auto& issue : assets->Refresh())
                     {
+                        detail::LogException(u"Asset refresh", issue, u"Assets");
                         PlatformProcess::WriteError(issue);
                     }
                 }
@@ -3092,6 +3184,7 @@ namespace libe
             {
                 for (const auto& issue : m_assets->Refresh())
                 {
+                    detail::LogException(u"Asset refresh", issue, u"Assets");
                     PlatformProcess::WriteError(issue);
                 }
                 if (m_buildSettings)
@@ -3101,8 +3194,20 @@ namespace libe
                 }
             }
 
-            void SetSceneStatus(const String& status, bool isError = false)
+            void SetSceneStatus(const String& status, bool isError = false, const std::exception* error = nullptr)
             {
+                if (error)
+                {
+                    detail::LogException(status, error->what(), u"Editor");
+                }
+                else if (isError)
+                {
+                    Log::Error(status, u"Editor");
+                }
+                else if (!status.IsEmpty())
+                {
+                    Log::Info(status, u"Editor");
+                }
                 m_project->GetBrowser().SetSceneStatus(status);
                 m_sceneStatusIsError = isError;
                 m_paintDirty = true;
@@ -3414,7 +3519,7 @@ namespace libe
             void ReportSceneError(const char16_t* status, const std::exception& error)
             {
                 PlatformProcess::WriteError(error.what());
-                SetSceneStatus(String(status), true);
+                SetSceneStatus(String(status), true, &error);
             }
 
             void HandleSceneCommand(SceneCommand action, std::filesystem::path path = {})
@@ -5356,6 +5461,7 @@ namespace libe
                 WeakPtr<EditorTabGroup> Home;
                 InputState Input;
                 std::vector<SlateColorRect> Draws;
+                bool RedrawRequested = true;
                 bool IsClosing = false;
                 bool IsUtility = false;
 
@@ -5391,6 +5497,7 @@ namespace libe
             SharedPtr<BuildSettingsWindow> m_buildSettings;
             bool m_buildSettingsHasWindow = false;
             SharedPtr<GpuProfilerWindow> m_gpuProfilerWindow;
+            SharedPtr<ConsoleWindow> m_console;
             SharedPtr<RenderSettingsWindow> m_renderSettingsWindow;
             std::shared_ptr<AssetRegistry> m_assets;
             bool m_refreshing = false;
@@ -5451,6 +5558,8 @@ namespace libe
             uint32_t m_outputWidth = 0;
             uint32_t m_outputHeight = 0;
             float m_dpiScale = 1;
+            OverlayFrameMode m_frameMode = OverlayFrameMode::Redraw;
+            bool m_redrawRequested = true;
             bool m_paintDirty = true;
         };
 
@@ -5664,6 +5773,11 @@ namespace libe
         {
             bounds.X + bounds.Width - kWidth - kMargin, bounds.Y + kMargin, kWidth, kHeight,
         };
+    }
+
+    bool SceneViewWindow::IsAnimationPreviewPlaying() const noexcept
+    {
+        return m_isAnimationPreviewPlaying;
     }
 
     bool SceneViewWindow::ClickAnimationPreview(float x, float y)

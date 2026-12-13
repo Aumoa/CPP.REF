@@ -16,6 +16,7 @@ namespace libe
         const Matrix4x4f& Projection;
         // Unique among active views in the same window. Keep the slot stable when views move.
         uint32_t ExposureSlot;
+        bool SnapExposure = false;
     };
 
     // Resolves linear HDR scene color to SDR, optionally followed by spatial SMAA 1x.

@@ -21,6 +21,7 @@ namespace libe
     public:
         void Prepare(const std::shared_ptr<FontFace>& font);
         bool ClickAnimationPreview(float x, float y);
+        bool IsAnimationPreviewPlaying() const noexcept;
         bool BeginLook(const MouseButtonEvent& button) noexcept;
         bool IsLooking() const noexcept;
         void EndLook() noexcept;

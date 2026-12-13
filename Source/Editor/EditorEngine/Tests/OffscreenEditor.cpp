@@ -10,6 +10,8 @@
 #include "Spacer.h"
 #include "BuildSettingsWindow.h"
 #include "GpuProfilerWindow.h"
+#include "Log.h"
+#include "Internal/LogHistory.h"
 #include "GlyphOutline.h"
 #include "AssetRegistry.h"
 #include "AssetEditor.h"
@@ -1907,6 +1909,11 @@ namespace
         {
             for (std::size_t index = 0; index < kGpuPassCount; ++index)
             {
+                // Geometry and ray-scene work depends on cache residency. The deformation probe checks it.
+                if (index >= GpuPassIndex(RhiGpuPass::Deformation) && index <= GpuPassIndex(RhiGpuPass::RaySurfaceCopy))
+                {
+                    continue;
+                }
                 if (index == GpuPassIndex(RhiGpuPass::Transparency))
                 {
                     Require(!timings.Milliseconds[index], "An opaque-only frame reported transparency work.");
@@ -2553,6 +2560,45 @@ namespace
         }
     };
 
+    void VerifyEditorRedraw(Engine& engine)
+    {
+        const auto draws = [&](std::span<const PlatformEvent> events = {}, uint32_t width = kWidth)
+        {
+            return !engine.TickOffscreen(width, kHeight + kToolbarHeight, kDeltaTime, events, 1,
+                OffscreenRenderPolicy::OnDemand).empty();
+        };
+        const auto scene = Click(MouseButton::Left, kViewLeft + 115, kToolbarHeight + 14);
+        const auto game = Click(MouseButton::Left, kViewLeft + 4, kToolbarHeight + 14);
+        const auto preview = Click(MouseButton::Left, kRightHandle - 70, kToolbarHeight + 48);
+        Require(draws() && !draws() && !draws(), "A static editor did not stop after its first frame.");
+        engine.RequestRedraw();
+        engine.RequestRedraw();
+        Require(draws() && !draws(), "Explicit redraws did not coalesce.");
+        const std::array<PlatformEvent, 1> move
+        {
+            MouseMoveEvent(kViewX, kMiddleY),
+        };
+        Require(!draws(move), "Passive mouse motion forced a static Game View redraw.");
+        Require(draws({}, kWidth - 32) && draws() && !draws(), "A resize did not invalidate exactly one frame.");
+        Require(draws(scene) && !draws(), "Scene View did not settle after tab activation.");
+        Require(draws(preview) && draws() && draws(), "Animation preview stopped without input.");
+        Require(draws(game) && !draws(), "A hidden Scene View kept rendering.");
+        Require(draws(scene) && draws(), "Returning to Scene View did not resume preview.");
+        Require(draws(preview) && !draws(), "Pausing preview did not leave a final static frame.");
+        Require(draws(game) && !draws(), "Game View rendered continuously outside Play.");
+        Require(draws(MainMenuAction(3, 7)) && !draws(), "Console did not open and settle.");
+        std::thread writer([]
+        {
+            Log::Warning(u"Offscreen worker", u"Test");
+        });
+        writer.join();
+        Require(draws() && !draws(), "A worker log must refresh the visible Console once.");
+        Require(draws(MainMenuAction(3, 2)) && !draws(), "Could not return to Project.");
+        Log::Info(u"Hidden Console", u"Test");
+        Require(!draws(), "A hidden Console woke the editor.");
+        std::cout << "Editor redraw: idle, resize, preview, hidden tab and pause passed.\n";
+    }
+
     void VerifyPlayInEditor(Engine& engine, Scene& editorScene, const SharedPtr<Actor>& editorBox)
     {
         constexpr auto kFrameHeight = kHeight + kToolbarHeight;
@@ -2746,11 +2792,14 @@ namespace
         // Use the same camera-free button fixture as the standalone player.
         Require(static_cast<bool>(playCamera), "The runtime camera fixture was missing.");
         playCamera->SetActive(false);
-        engine.TickOffscreen(kWidth, kFrameHeight, 0.0f);
+        Require(!engine.TickOffscreen(kWidth, kFrameHeight, 0.0f, {}, 1, OffscreenRenderPolicy::OnDemand).empty(),
+            "PIE skipped a frame without input.");
         VerifyGameplayMouseButtons(engine, *gameplay, kWidth, kFrameHeight, kViewX, kMiddleY);
         playCamera->SetActive(true);
 
-        const auto stopped = engine.TickOffscreen(kWidth, kFrameHeight, kDeltaTime, toggle);
+        const auto stopped = engine.TickOffscreen(kWidth, kFrameHeight, kDeltaTime, toggle, 1, OffscreenRenderPolicy::OnDemand);
+        Require(!stopped.empty() && engine.TickOffscreen(kWidth, kFrameHeight, kDeltaTime, {}, 1,
+            OffscreenRenderPolicy::OnDemand).empty(), "Stop did not repaint once and return to idle.");
         const auto stoppedContent = std::span(stopped).subspan(kSceneOffset);
         Require(std::ranges::equal(stoppedContent.subspan(hudPixel, hudColor.size()),
             editContent.subspan(hudPixel, hudColor.size())),
@@ -2937,6 +2986,28 @@ namespace
             (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, events);
         };
 
+        const auto refreshProject = [&]
+        {
+#if defined(LIBE_NATIVE_GAME_MODULE_ID)
+            const auto sequence = detail::LatestLogSequence();
+#endif
+            click(55, kSearchY);
+#if defined(LIBE_NATIVE_GAME_MODULE_ID)
+            // This scratch project is not the DLL's build target. Let the editor consume
+            // the asynchronous rejection before another Refresh or Play command.
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (!std::ranges::any_of(detail::ReadLogAfter(sequence), [](const detail::LogEntry& entry)
+            {
+                return entry.Level == detail::LogLevel::Error && entry.Category.View() == u"Editor" &&
+                    entry.Message.Contains(u"Refresh.log");
+            }))
+            {
+                Require(std::chrono::steady_clock::now() < deadline, "Missing editor diagnostic for rejected project refresh.");
+                (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+            }
+#endif
+        };
+
         const auto scenes = projectAssets / "Scenes";
         fs::create_directory(scenes);
         const auto scenePath = scenes / "RoundTrip.libeasset";
@@ -2947,7 +3018,7 @@ namespace
         const auto relocated = projectAssets / "RelocatedMesh.libeasset";
         fs::rename(originalMesh, relocated);
         fs::rename(GetAssetMetadataPath(originalMesh), GetAssetMetadataPath(relocated));
-        click(55, kSearchY);
+        refreshProject();
         const auto afterMove = engine.GetScene();
         Require(SerializeScene(*afterMove) == expected, "Refresh lost edits after a mesh moved.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MainMenuAction(0, 0));
@@ -2995,7 +3066,7 @@ namespace
             std::ofstream metadata(GetAssetMetadataPath(badScenePath));
             metadata << "version: 1\nguid: faf91112-148d-463c-8783-69a954034516\ntype: Scene\n";
         }
-        click(55, kSearchY);
+        refreshProject();
         const auto afterRefresh = engine.GetScene();
         Require(SerializeScene(*afterRefresh) == edited, "Refresh lost the modified scene.");
         click(kContentsX, kFirstFileY);
@@ -3446,6 +3517,11 @@ namespace
         Require(render(0.0f) == reversed, "Manual mode did not restore the configured exposure.");
         settings.ToneMapping.Exposure = ExposureMode::Automatic;
         Require(render(0.0f) == reversed, "Re-enabling auto exposure reused stale history.");
+        views[0].SnapExposure = true;
+        views[1].SnapExposure = true;
+        const auto immediate = render(0.0f);
+        Require(std::abs(immediate[0] - 118) <= 1 && std::abs(immediate[1] - 118) <= 1,
+            "A single editor redraw did not resolve both views to the target exposure.");
     }
 
     void VerifyLensFlare(WindowRenderer& renderer, const SharedRef<StaticMesh>& quad)
@@ -3916,6 +3992,61 @@ namespace
             }
         }
         std::cout << "Built-in water plays, previews, refracts and shades independent materials.\n";
+
+        if (!renderer.SupportsRayTracing())
+        {
+            return;
+        }
+
+        // A flat receiver refracts the center ray down to a red box outside the
+        // viewport. A second water instance moves through it, in front at the
+        // crest and hidden at the trough. The straight camera ray sees blue.
+        scene->Clear();
+        addMesh(waterMesh, Vector3f(0.0f))->SetMaterial(poolMaterial);
+        addMesh(waterMesh, Vector3f(0.0f, -3.0f, -2.57f), Vector3f(1.0f, 1.0f, 0.5f))->SetMaterial(lakeMaterial);
+        addMesh(box, Vector3f(0.0f, -3.0f, -2.57f), Vector3f(1.0f, 0.2f, 0.5f))->SetMaterial(
+            MakeShared<Material>(std::string(), String(u"Refracted red"), unlit, SurfacePropertyValues{{1.0f, 0.0f, 0.0f, 1.0f}}));
+        addMesh(box, Vector3f(0.0f, -4.0f, -6.93f), Vector3f(2.0f, 0.2f, 2.0f))->SetMaterial(
+            MakeShared<Material>(std::string(), String(u"Direct blue"), unlit, SurfacePropertyValues{{0.0f, 0.0f, 1.0f, 1.0f}}));
+        set(pool, "RippleStrength", {});
+        set(pool, "AbsorptionRgb", {});
+        set(lake, "WaterUvScale", {4.0f, 2.0f});
+        set(lake, "Swell1", {0.6f, 4.0f, 0.0f, 1.0f});
+        set(lake, "Swell2", {});
+        set(lake, "ShallowTint", {0.0f, 1.0f, 0.0f, 1.0f});
+        set(lake, "DeepTint", {0.0f, 1.0f, 0.0f, 1.0f});
+        set(lake, "AbsorptionRgb", {0.8f, 0.8f, 0.8f});
+        for (const auto projection : {CameraProjection::Orthographic, CameraProjection::Perspective})
+        {
+            const Camera optics{.Projection = projection, .VerticalFovRadians = 0.14f, .OrthographicHeight = 1.25f};
+            const OverlayView probe{.View = optics.CreateRenderView(Transformf
+            {
+                .Position = Vector3f(0.0f, 3.0f, 3.0f * std::sqrt(3.0f)),
+                .Rotation = Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -std::numbers::pi_v<float> / 6.0f),
+            }, RhiViewport{0, 0, kExtent, kExtent})};
+            const auto sample = [&](float phase, float strength)
+            {
+                set(lake, "PhaseOffsetSeconds", {phase});
+                set(pool, "RefractionStrength", {strength});
+                lakeMaterial->SetSurface(shader, lake, prototype->GetReflectance());
+                poolMaterial->SetSurface(shader, pool, prototype->GetReflectance());
+                const auto pixels = renderer.RenderOffscreen(capture(probe));
+                constexpr auto kCenter = (kExtent / 2 * kExtent + kExtent / 2) * 4;
+                return std::array{pixels[kCenter], pixels[kCenter + 1], pixels[kCenter + 2]};
+            };
+            settings.Transparency = TransparencyMethod::Rasterized;
+            const auto raster = sample(3.0f, 1.0f);
+            settings.Transparency = TransparencyMethod::RayTraced;
+            const auto direct = sample(3.0f, 0.0f);
+            const auto crest = sample(3.0f, 1.0f);
+            const auto trough = sample(1.0f, 1.0f);
+            std::cout << "Water transmission R/G: " << int(crest[0]) << '/' << int(crest[1]) << " vs "
+                << int(trough[0]) << '/' << int(trough[1]) << '\n';
+            Require(raster[2] > 230 && raster[0] < 100 && direct[2] > 230 && direct[0] < 100,
+                "Raster and zero refraction must retain the direct snapshot.");
+            Require(trough[0] > 230 && trough[1] < 100 && crest[0] > 140 && crest[0] < 215 && crest[1] > 140 &&
+                crest == sample(3.0f, 1.0f), "Water lost the offscreen hit, partial coverage or current wave phase.");
+        }
     }
 
     void VerifyTransparency()
@@ -4356,6 +4487,15 @@ namespace
                 const auto greenFirst = render();
                 stop->SetActive(true);
                 const auto occluded = render();
+                // A same-size replacement must invalidate the static table and the TLAS immediately.
+                auto edited = *quad->GetData();
+                for (auto& position : edited.Positions)
+                {
+                    position[1] += 5.0f;
+                }
+                stopMesh->SetMesh(MakeShared<StaticMesh>(std::move(edited)));
+                const auto excavated = render();
+                stopMesh->SetMesh(quad);
                 stop->SetActive(false);
                 settings.Transparency = TransparencyMethod::Rasterized;
                 const auto fallback = render();
@@ -4372,6 +4512,8 @@ namespace
                         std::abs(redPixel[2] - 137) <= 2 && greenPixel[0] == redPixel[1] &&
                         greenPixel[1] == redPixel[0] && greenPixel[2] == redPixel[2],
                         "Secondary rays lost the updated offscreen intersection order, hit color, or opaque backdrop.");
+                    Require(sample(excavated, x, 48) == greenPixel,
+                        "The replaced opaque mesh still occluded the secondary ray for one frame.");
                     Require(sample(occluded, x, 48) == opaqueBlue && sample(fallback, x, 48) == opaqueBlue,
                         "Secondary hits were not bounded by opaque depth or leaked into the raster path.");
                 }
@@ -4455,9 +4597,40 @@ namespace
                 second->SetSurface(offsetShader, offsetValues(-direction, 1.0f, -1.0f, greenColor), {});
                 return render();
             };
+            const auto& profiler = renderer.GetGpuProfiler();
+            profiler->SetEnabled(true);
             const auto crossed = cross(1.0f);
+            const auto initial = profiler->Read();
             const auto swapped = cross(-1.0f);
+            const auto moving = profiler->Read();
             Require(swapped == render(), "An unchanged deformation changed the cached ray intersections.");
+            const auto paused = profiler->Read();
+            profiler->SetEnabled(false);
+            if (PLATFORM_WINDOWS)
+            {
+                Require(initial.SampleNumber > 0 && moving.SampleNumber > initial.SampleNumber &&
+                    paused.SampleNumber > moving.SampleNumber &&
+                    initial.RaySurfaceUploadBytes > moving.RaySurfaceUploadBytes &&
+                    moving.RaySurfaceUploadBytes > 0 && paused.RaySurfaceUploadBytes == 0,
+                    "Ray surface uploads must omit resident UVs and skip unchanged geometry.");
+                for (const auto pass : {RhiGpuPass::Deformation, RhiGpuPass::BottomLevel,
+                    RhiGpuPass::TopLevel, RhiGpuPass::RaySurfaceCopy})
+                {
+                    const auto& time = moving.Milliseconds[GpuPassIndex(pass)];
+                    Require(time && std::isfinite(*time) && *time >= 0 && !paused.Milliseconds[GpuPassIndex(pass)],
+                        "A D3D12 geometry pass was missing or repeated on a cached frame.");
+                }
+                for (const auto pass : {RhiCpuPass::Encode, RhiCpuPass::RaySurfaceBuild,
+                    RhiCpuPass::RaySurfaceUpload, RhiCpuPass::Submit, RhiCpuPass::FenceWait})
+                {
+                    const auto& time = moving.CpuMilliseconds[CpuPassIndex(pass)];
+                    Require(time && std::isfinite(*time) && *time >= 0, "Missing D3D12 CPU timings.");
+                }
+                Require(!paused.CpuMilliseconds[CpuPassIndex(RhiCpuPass::RaySurfaceBuild)] &&
+                    !paused.CpuMilliseconds[CpuPassIndex(RhiCpuPass::RaySurfaceUpload)] &&
+                    !paused.CpuMilliseconds[CpuPassIndex(RhiCpuPass::Present)],
+                    "A cached offscreen frame should skip ray surface work and Present.");
+            }
             for (const auto& view : views)
             {
                 const auto x = view.View.GetViewport().X + 48;
@@ -5101,6 +5274,7 @@ namespace
             }
 
             VerifySlateImage();
+            VerifyEditorRedraw(engine);
             VerifyDpiChanges(engine, *camera);
             const auto factory = ScriptActorFactory::TakePlayerStartupFactory();
             Require(static_cast<bool>(factory), "Managed probe factory missing.");
@@ -5253,6 +5427,7 @@ namespace
             return fs::exists("Artifacts/UnloadCount") ? fs::file_size("Artifacts/UnloadCount") : 0;
         };
         const auto initial = count();
+        const auto initialSequence = detail::LatestLogSequence();
         auto invalid = before;
         invalid.replace(invalid.find("7.25"), 4, "invalid");
         {
@@ -5296,6 +5471,11 @@ namespace
         select(source);
         Require(!mapped(copies[0]) && !mapped(copies[1]) && count() == initial + 111,
             "Expected one cleanup hook for each retired game DLL.");
+        const auto entries = detail::ReadLogAfter(initialSequence);
+        Require(std::ranges::count_if(entries, [](const detail::LogEntry& entry)
+        {
+            return entry.Category.View() == u"Live" && entry.Message.View() == u"Game module retired";
+        }) == 111, "Game DLL logs must remain readable in the editor after unload.");
     }
 }
 #endif

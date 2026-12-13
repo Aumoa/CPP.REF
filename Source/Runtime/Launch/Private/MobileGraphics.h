@@ -58,7 +58,7 @@ namespace libe
                 RoutePointer(touch);
             }
             if (!m_engine.ApplyFrameInput(surface.Width, surface.Height, m_events, false, surface.DpiScale) ||
-                !m_engine.TickWindow(surface, static_cast<float>(frame.DeltaSeconds)))
+                !m_engine.TickWindow(surface, static_cast<float>(frame.DeltaSeconds), true))
             {
                 throw std::runtime_error("The application scene was destroyed during a frame.");
             }

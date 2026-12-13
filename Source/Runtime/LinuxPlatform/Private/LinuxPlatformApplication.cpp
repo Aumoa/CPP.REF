@@ -181,6 +181,7 @@ namespace libe
         Window WindowHandle = 0;
         Window DragPreview = 0;
         float DpiScale = 1;
+        bool RedrawRequested = true;
         int RandrEvent = 0;
 
         void UpdateDpi() noexcept
@@ -1089,6 +1090,10 @@ namespace libe
                     m_state->UpdateDpi();
                 }
             }
+            else if (event.type == Expose || event.type == MapNotify)
+            {
+                m_state->RedrawRequested = true;
+            }
             else if (event.type == ConfigureNotify)
             {
                 placementChanged = true;
@@ -1162,7 +1167,12 @@ namespace libe
         return !m_state->IsClosing;
     }
 
-    bool PlatformApplication::WaitForEvents()
+    bool PlatformApplication::ConsumeRedrawRequest() noexcept
+    {
+        return m_state && std::exchange(m_state->RedrawRequested, false);
+    }
+
+    bool PlatformApplication::WaitForEvents(int timeoutMs)
     {
         if (!m_state || m_state->IsClosing)
         {
@@ -1183,7 +1193,7 @@ namespace libe
         int result;
         do
         {
-            result = poll(&descriptor, 1, -1);
+            result = poll(&descriptor, 1, timeoutMs);
         }
         while (result < 0 && errno == EINTR);
 
