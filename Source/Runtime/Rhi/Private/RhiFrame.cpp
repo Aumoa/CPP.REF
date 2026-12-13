@@ -367,8 +367,9 @@ namespace libe
     {
         check(m_recording);
         const auto& mesh = update.Geometry;
+        const bool compute = !update.Edits.empty();
         if (!mesh || mesh->m_deviceIdentity != m_deviceIdentity || !mesh->m_dynamic || !update.Revision ||
-            update.Vertices.empty() || (!mesh->m_uploadedRevision && update.Vertices.size() != mesh->m_vertexCount))
+            compute != update.Vertices.empty() || (!mesh->m_uploadedRevision && update.Vertices.size() != mesh->m_vertexCount))
         {
             throw std::invalid_argument("Invalid dynamic mesh update.");
         }
@@ -384,7 +385,19 @@ namespace libe
             end = range.First + range.Count;
             total += range.Count;
         }
-        if (total != update.Vertices.size())
+        // Each thread must own a distinct, complete fan. A second writer
+        // following the same corner chain would race the first one.
+        uint32_t next = 0;
+        for (const auto& edit : update.Edits)
+        {
+            if (edit.FirstCorner < next || edit.FirstCorner >= mesh->m_dynamicHeads.size() ||
+                !mesh->m_dynamicHeads[edit.FirstCorner])
+            {
+                throw std::invalid_argument("Invalid dynamic mesh fan head.");
+            }
+            next = edit.FirstCorner + 1;
+        }
+        if (!total || (!compute && total != update.Vertices.size()))
         {
             throw std::invalid_argument("Dynamic mesh upload size mismatch.");
         }

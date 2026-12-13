@@ -274,8 +274,11 @@ namespace libe
             const float length = normal.Length();
             normal = length > 0 && std::isfinite(length) ? normal / length : Vector3f{};
 
+            uint32_t lastSection = std::numeric_limits<uint32_t>::max();
             for (const auto corner : vertex.Corners)
             {
+                const bool first = lastSection != corner.Section;
+                lastSection = corner.Section;
                 const auto pageIndex = corner.Index / DynamicMeshPage::kSize;
                 const auto offset = corner.Index % DynamicMeshPage::kSize;
                 const auto& old = state->Sections[corner.Section];
@@ -303,6 +306,13 @@ namespace libe
                 }
                 page->Positions[offset] = vertex.Position;
                 page->Normals[offset] = normal;
+                if (first && source.PreferCompute)
+                {
+                    page->FanRevisions[offset] = revision;
+                    const auto bit = 1u << offset;
+                    const bool shared = vertex.Corners.front().Section != vertex.Corners.back().Section;
+                    page->SharedFans = shared ? page->SharedFans | bit : page->SharedFans & ~bit;
+                }
                 next.Revision = revision;
                 if (moved)
                 {

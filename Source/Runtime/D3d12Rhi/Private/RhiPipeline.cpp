@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <unordered_map>
 
 namespace libe
 {
@@ -514,6 +515,24 @@ namespace libe
         else if (hasVertices)
         {
             const bool dynamic = desc.DynamicVertexCount != 0;
+            const bool compute = !desc.DynamicShader.empty();
+            if (compute)
+            {
+                // Prepend in reverse to preserve triangle order, including UV splits.
+                result->InitializeDeformation(desc.DynamicShader);
+                result->DynamicLinks.resize(desc.DynamicVertexCount);
+                m_dynamicHeads.assign(desc.DynamicVertexCount, false);
+                std::unordered_map<uint32_t, uint32_t> heads;
+                for (uint32_t i = desc.DynamicVertexCount; i-- > 0;)
+                {
+                    auto [head, inserted] = heads.try_emplace(desc.DynamicCornerIds[i], UINT32_MAX);
+                    result->DynamicLinks[i] = std::exchange(head->second, i);
+                }
+                for (const auto& entry : heads)
+                {
+                    m_dynamicHeads[entry.second] = true;
+                }
+            }
             const auto bytes = dynamic ? desc.DynamicVertexCount * sizeof(RhiVertex) : desc.Vertices.size_bytes();
             ComPtr<ID3D12Resource> buffer;
             const D3D12_HEAP_PROPERTIES heap
@@ -524,7 +543,8 @@ namespace libe
             {
                 .Dimension = D3D12_RESOURCE_DIMENSION_BUFFER,
                 // The ray table consumes packed float4 normals from the tail.
-                .Width = bytes + desc.DynamicVertexCount * sizeof(RhiRaySurfaceRow),
+                .Width = bytes + desc.DynamicVertexCount * sizeof(RhiRaySurfaceRow) +
+                    result->DynamicLinks.size() * sizeof(uint32_t),
                 .Height = 1,
                 .DepthOrArraySize = 1,
                 .MipLevels = 1,
@@ -533,6 +553,7 @@ namespace libe
                     .Count = 1,
                 },
                 .Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+                .Flags = compute ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE,
             };
 
             Check(native->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &bufferDesc,
@@ -612,6 +633,12 @@ namespace libe
         Check(SkinSourceUpload->Map(0, &readRange, &mapped), "Map skinning source");
         std::memcpy(mapped, skin.Vertices.data(), skin.Vertices.size_bytes());
         SkinSourceUpload->Unmap(0, nullptr);
+        InitializeDeformation(skin.Shader);
+    }
+
+    void RhiPipeline::State::InitializeDeformation(std::span<const std::byte> shader)
+    {
+        auto* device = Device->Device.Get();
 
         const D3D12_ROOT_PARAMETER parameters[]
         {
@@ -620,7 +647,7 @@ namespace libe
                 .Constants =
                 {
                     .ShaderRegister = 0,
-                    .Num32BitValues = sizeof(RhiSkinningConstants) / sizeof(uint32_t),
+                    .Num32BitValues = 4,
                 },
             },
             {
@@ -657,18 +684,18 @@ namespace libe
         ComPtr<ID3DBlob> serialized;
         ComPtr<ID3DBlob> diagnostic;
         Check(D3D12SerializeRootSignature(&root, D3D_ROOT_SIGNATURE_VERSION_1, &serialized, &diagnostic),
-            "Serialize skinning root signature");
+            "Serialize deformation root signature");
         Check(device->CreateRootSignature(0, serialized->GetBufferPointer(), serialized->GetBufferSize(),
-            IID_PPV_ARGS(&SkinningRoot)), "Create skinning root signature");
+            IID_PPV_ARGS(&DeformationRoot)), "Create deformation root signature");
         const D3D12_COMPUTE_PIPELINE_STATE_DESC pipeline
         {
-            .pRootSignature = SkinningRoot.Get(),
+            .pRootSignature = DeformationRoot.Get(),
             .CS =
             {
-                .pShaderBytecode = skin.Shader.data(),
-                .BytecodeLength = skin.Shader.size_bytes(),
+                .pShaderBytecode = shader.data(),
+                .BytecodeLength = shader.size_bytes(),
             },
         };
-        Check(device->CreateComputePipelineState(&pipeline, IID_PPV_ARGS(&SkinningPipeline)), "Create skinning pipeline");
+        Check(device->CreateComputePipelineState(&pipeline, IID_PPV_ARGS(&DeformationPipeline)), "Create deformation pipeline");
     }
 }

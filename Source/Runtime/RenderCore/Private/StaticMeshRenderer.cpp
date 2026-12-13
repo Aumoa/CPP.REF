@@ -20,6 +20,7 @@
 #include "TransparencyCompositePixel.generated.h"
 #include "CopyOpaquePixel.generated.h"
 #if PLATFORM_WINDOWS
+#include "DynamicMesh.generated.h"
 #include "RayShadowRefinementPixel.generated.h"
 #include "AdaptiveCompositePixel.generated.h"
 #endif
@@ -166,6 +167,26 @@ namespace libe
                 {
                     update.Ranges.push_back({first, size});
                 }
+            }
+
+            if (base && snapshot.Source->PreferCompute)
+            {
+                for (const auto range : update.Ranges)
+                {
+                    for (uint32_t i = range.First; i < range.First + range.Count; ++i)
+                    {
+                        const auto& page = *snapshot.Pages[i / DynamicMeshPage::kSize];
+                        const auto slot = i % DynamicMeshPage::kSize;
+                        if (page.FanRevisions[slot] > base)
+                        {
+                            const bool shared = (page.SharedFans & (1u << slot)) != 0;
+                            update.Edits.push_back({i, page.Positions[slot].Values,
+                                shared ? std::optional(page.Normals[slot].Values) : std::nullopt});
+                        }
+                    }
+                }
+                target.AddVertexUpdate(std::move(update));
+                return;
             }
 
             std::size_t total = 0;
@@ -570,6 +591,19 @@ namespace libe
         {
             auto pipeline = std::make_shared<RhiPipeline>();
             const auto count = static_cast<uint32_t>(indices.size());
+            std::vector<uint32_t> cornerIds;
+            std::span<const std::byte> shader;
+#if PLATFORM_WINDOWS
+            if (instance.Dynamic->Source->PreferCompute)
+            {
+                shader = std::as_bytes(std::span(shaders::kDynamicMesh));
+                cornerIds.reserve(count);
+                for (const auto index : indices)
+                {
+                    cornerIds.push_back(instance.Dynamic->Source->SourceVertexIds[index]);
+                }
+            }
+#endif
             pipeline->Initialize(device, RhiPipelineDesc
             {
                 .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshVertex)),
@@ -578,6 +612,8 @@ namespace libe
                 .UsesVertexNormal = true,
                 .WritesGBuffer = true,
                 .DynamicVertexCount = count,
+                .DynamicShader = shader,
+                .DynamicCornerIds = cornerIds,
             });
             return m_meshes.emplace(identity, MeshEntry
             {

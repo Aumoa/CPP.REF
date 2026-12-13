@@ -53,7 +53,7 @@ namespace libe
             };
         }
 
-        D3D12_RESOURCE_BARRIER AccelerationBuildBarrier(ID3D12Resource* resource)
+        D3D12_RESOURCE_BARRIER UnorderedAccessBarrier(ID3D12Resource* resource)
         {
             return D3D12_RESOURCE_BARRIER
             {
@@ -155,6 +155,7 @@ namespace libe
         D3D12_GPU_DESCRIPTOR_HANDLE GetFrameGpuDescriptor(UINT index) const;
         void PrepareEffectTarget(std::size_t effect, bool dispatch);
         void RecordRayDispatch(std::span<const RhiDrawCommand> draws, const RayScene& rayScene);
+        std::size_t RecordFanUpdates(const RhiVertexUpdate& job, std::byte* data, D3D12_GPU_VIRTUAL_ADDRESS address);
         void RecordDeformations(const RhiFramePasses& scene, std::vector<ComPtr<ID3D12Resource>>& temporary);
         void RecordSampledColor(ID3D12Resource* resource, D3D12_CPU_DESCRIPTOR_HANDLE target,
             std::span<const RhiDrawCommand> draws, const RayScene* rayScene = nullptr);
@@ -889,7 +890,11 @@ namespace libe
                     {
                         GpuTimer.RecordDynamicBlas(mesh.RayGeometry != nullptr);
                     }
-                    meshBarriers.push_back(AccelerationBuildBarrier(pending.Get()));
+                    else if (!updatable)
+                    {
+                        GpuTimer.RecordStaticBlas(mesh.VertexView.SizeInBytes);
+                    }
+                    meshBarriers.push_back(UnorderedAccessBarrier(pending.Get()));
                 }
                 acceleration = pending;
             }
@@ -1005,11 +1010,58 @@ namespace libe
         GpuTimer.EndCpu(RhiCpuPass::RaySurfaceUpload, uploadStart);
         GpuTimer.Start(Commands.Get(), RhiGpuPass::TopLevel);
         result->Acceleration = BuildAcceleration(list.Get(), input, temporary);
-        const auto barrier = AccelerationBuildBarrier(result->Acceleration.Get());
+        const auto barrier = UnorderedAccessBarrier(result->Acceleration.Get());
         list->ResourceBarrier(1, &barrier);
         GpuTimer.End(Commands.Get(), RhiGpuPass::TopLevel);
         result->Instances.assign(instances.begin(), instances.end());
         return result;
+    }
+
+    std::size_t D3d12FrameTarget::RecordFanUpdates(const RhiVertexUpdate& job, std::byte* data,
+        D3D12_GPU_VIRTUAL_ADDRESS address)
+    {
+        const auto count = static_cast<uint32_t>(job.Edits.size());
+        auto* normals = data + count * 16u;
+        uint32_t shared = 0;
+        uint32_t local = count;
+        for (const auto& edit : job.Edits)
+        {
+            // Pack shared heads first and append only their cross-section normals.
+            const auto index = edit.SharedNormal ? shared++ : --local;
+            std::memcpy(data + index * 16u, &edit.FirstCorner, 4);
+            std::memcpy(data + index * 16u + 4u, edit.Position.data(), 12);
+            if (edit.SharedNormal)
+            {
+                std::memcpy(normals + index * 12u, edit.SharedNormal->data(), 12);
+            }
+        }
+
+        auto& mesh = *job.Geometry->m_state;
+        auto* buffer = mesh.VertexBuffer.Get();
+        auto barrier = Transition(buffer, d3d12::kSkinnedVertexReadState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        Commands->ResourceBarrier(1, &barrier);
+        Commands->SetPipelineState(mesh.DeformationPipeline.Get());
+        Commands->SetComputeRootSignature(mesh.DeformationRoot.Get());
+        Commands->SetComputeRootShaderResourceView(1, address);
+        Commands->SetComputeRootUnorderedAccessView(3, buffer->GetGPUVirtualAddress());
+        const auto groups = (count + kSkinningGroupSize - 1) / kSkinningGroupSize;
+        const auto dispatch = [&](uint32_t normalsPass)
+        {
+            const uint32_t constants[] = {job.Geometry->m_vertexCount, count, shared, normalsPass};
+            Commands->SetComputeRoot32BitConstants(0, 4, constants, 0);
+            Commands->Dispatch(std::min(groups, kSkinningMaxGroupsX),
+                (groups + kSkinningMaxGroupsX - 1) / kSkinningMaxGroupsX, 1);
+        };
+        if (job.PositionsChanged)
+        {
+            dispatch(0);
+            const auto positionsReady = UnorderedAccessBarrier(buffer);
+            Commands->ResourceBarrier(1, &positionsReady);
+        }
+        dispatch(1);
+        std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+        Commands->ResourceBarrier(1, &barrier);
+        return count * 16u + shared * 12u;
     }
 
     void D3d12FrameTarget::RecordDeformations(const RhiFramePasses& scene,
@@ -1024,6 +1076,8 @@ namespace libe
             for (const auto& job : scene.VertexUpdates)
             {
                 bytes += job.Vertices.size() * (sizeof(RhiVertex) + sizeof(RhiRaySurfaceRow));
+                bytes += job.Geometry->m_state->DynamicLinks.size() * sizeof(uint32_t);
+                bytes += job.Edits.size() * 28u; // Worst case, all heads are shared.
             }
             auto upload = CreateRayBuffer(Device->Device.Get(), bytes, D3D12_HEAP_TYPE_UPLOAD,
                 D3D12_RESOURCE_STATE_GENERIC_READ);
@@ -1037,6 +1091,14 @@ namespace libe
             for (const auto& job : scene.VertexUpdates)
             {
                 auto& mesh = *job.Geometry->m_state;
+                mesh.RayGeometryDirty |= job.PositionsChanged;
+                if (!job.Edits.empty())
+                {
+                    const auto written = RecordFanUpdates(job, data + offset, upload->GetGPUVirtualAddress() + offset);
+                    GpuTimer.RecordDynamicUpload(written, false, static_cast<uint32_t>(job.Edits.size()));
+                    offset += written;
+                    continue;
+                }
                 auto* buffer = mesh.VertexBuffer.Get();
                 auto barrier = Transition(buffer, d3d12::kSkinnedVertexReadState, D3D12_RESOURCE_STATE_COPY_DEST);
                 Commands->ResourceBarrier(1, &barrier);
@@ -1062,12 +1124,18 @@ namespace libe
                         upload.Get(), normals + source * sizeof(RhiRaySurfaceRow), range.Count * sizeof(RhiRaySurfaceRow));
                     source += range.Count;
                 }
-                const auto end = normals + vertices.size() * sizeof(RhiRaySurfaceRow);
+                auto end = normals + vertices.size() * sizeof(RhiRaySurfaceRow);
+                if (!mesh.DynamicLinks.empty())
+                {
+                    const auto linkBytes = mesh.DynamicLinks.size() * sizeof(uint32_t);
+                    std::memcpy(data + end, mesh.DynamicLinks.data(), linkBytes);
+                    Commands->CopyBufferRegion(buffer, end - offset, upload.Get(), end, linkBytes);
+                    end += linkBytes;
+                }
                 GpuTimer.RecordDynamicUpload(end - offset, !job.Geometry->GetUploadedRevision());
                 offset = end;
                 std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
                 Commands->ResourceBarrier(1, &barrier);
-                mesh.RayGeometryDirty |= job.PositionsChanged;
             }
             upload->Unmap(0, nullptr);
             temporary.push_back(std::move(upload));
@@ -1112,8 +1180,8 @@ namespace libe
                 .MaterialRow = job.MaterialRow,
                 .HasPose = static_cast<uint32_t>(job.HasPose),
             };
-            Commands->SetPipelineState(skin.SkinningPipeline.Get());
-            Commands->SetComputeRootSignature(skin.SkinningRoot.Get());
+            Commands->SetPipelineState(skin.DeformationPipeline.Get());
+            Commands->SetComputeRootSignature(skin.DeformationRoot.Get());
             Commands->SetComputeRoot32BitConstants(0, sizeof(constants) / sizeof(uint32_t), &constants, 0);
             Commands->SetComputeRootShaderResourceView(1, skin.SkinVertices->GetGPUVirtualAddress());
             Commands->SetComputeRootShaderResourceView(2, skin.SkinPalette->GetGPUVirtualAddress());
@@ -1561,6 +1629,11 @@ namespace libe
         for (const auto& job : scene.VertexUpdates)
         {
             job.Geometry->m_uploadedRevision = job.Revision;
+            auto& links = job.Geometry->m_state->DynamicLinks;
+            if (!links.empty())
+            {
+                std::vector<uint32_t>().swap(links);
+            }
         }
         for (const auto& job : scene.Skinning)
         {

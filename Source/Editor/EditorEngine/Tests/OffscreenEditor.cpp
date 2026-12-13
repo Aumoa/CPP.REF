@@ -3691,7 +3691,7 @@ namespace
         Require(renderer.RenderOffscreen(frame) == on, "Bloom did not use the seeded auto exposure.");
     }
 
-    void VerifyDynamicMesh(WindowRenderer& renderer)
+    void VerifyDynamicMesh(WindowRenderer& renderer, bool compute)
     {
         constexpr uint32_t kRows = 24;
         constexpr uint32_t kSize = 96;
@@ -3699,6 +3699,7 @@ namespace
         for (uint32_t side = 0; side < 2; ++side)
         {
             auto& section = sections[side];
+            section.PreferCompute = compute;
             auto& mesh = section.Geometry;
             for (uint32_t row = 0; row <= kRows; ++row)
             {
@@ -3793,10 +3794,16 @@ namespace
         const auto paused = profiler->Read();
         if (PLATFORM_WINDOWS)
         {
-            std::cout << "Dynamic mesh bytes initial/outer/seam/idle " << initial.DynamicMeshUploadBytes << '/'
+            std::cout << "Dynamic mesh compute " << compute << ", edits " << seam.DynamicMeshComputeEdits
+                << ", bytes initial/outer/seam/idle " << initial.DynamicMeshUploadBytes << '/'
                 << outer.DynamicMeshUploadBytes << '/' << seam.DynamicMeshUploadBytes << '/' << paused.DynamicMeshUploadBytes
                 << ", BLAS builds/refits " << initial.DynamicMeshBlasBuilds << '/' << outer.DynamicMeshBlasRefits
                 << '/' << seam.DynamicMeshBlasRefits << ", rays " << rays << '\n';
+            Require((outer.DynamicMeshComputeEdits > 0) == compute && (seam.DynamicMeshComputeEdits > 0) == compute &&
+                paused.DynamicMeshComputeEdits == 0 && initial.DynamicMeshComputeEdits == 0,
+                "Expected the selected dynamic mesh path only on edits.");
+            Require(!compute || (outer.DynamicMeshUploadBytes < 3328 && seam.DynamicMeshUploadBytes < 7488),
+                "Sparse fan updates exceeded CPU page copies.");
             Require(initial.DynamicMeshInitializations == 2 && outer.DynamicMeshUploadBytes > 0 &&
                 outer.DynamicMeshUploadBytes < initial.DynamicMeshUploadBytes && seam.DynamicMeshInitializations == 0 &&
                 seam.DynamicMeshUploadBytes < initial.DynamicMeshUploadBytes && paused.DynamicMeshUploadBytes == 0,
@@ -4381,7 +4388,10 @@ namespace
         VerifyLensFlare(renderer, quad);
         VerifyBloom(renderer, quad);
         VerifyProjectedDecals(renderer, quad);
-        VerifyDynamicMesh(renderer);
+        VerifyDynamicMesh(renderer, false);
+#if PLATFORM_WINDOWS
+        VerifyDynamicMesh(renderer, true);
+#endif
 
         // Output UV0 directly, with neither a base-color texture nor a reflection pass.
         occluder->SetActive(false);

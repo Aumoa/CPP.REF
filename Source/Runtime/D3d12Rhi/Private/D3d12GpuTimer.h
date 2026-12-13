@@ -72,10 +72,17 @@ namespace libe
             }
         }
 
-        void RecordDynamicUpload(uint64_t bytes, bool initial)
+        void RecordDynamicUpload(uint64_t bytes, bool initial, uint32_t edits = 0)
         {
             m_timings.DynamicMeshUploadBytes += bytes;
+            m_timings.DynamicMeshComputeEdits += edits;
             m_timings.DynamicMeshInitializations += initial ? 1 : 0;
+        }
+
+        void RecordStaticBlas(uint64_t bytes)
+        {
+            m_timings.StaticMeshBlasInputBytes += bytes;
+            ++m_timings.StaticMeshBlasBuilds;
         }
 
         void RecordDynamicBlas(bool refit)

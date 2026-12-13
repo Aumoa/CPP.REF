@@ -57,19 +57,39 @@ if (!update.Commit())
   Each consumer compares page revisions with its own completed upload revision.
   Skipping a packet needs no special acknowledgement. Replaying an older packet
   refreshes the whole section. No per-frame history accumulates on the surface.
-- `RhiDeviceInfo::SupportsDynamicMeshUpdates` enables the D3D12 path. Adjacent
-  dirty pages are coalesced into copies to a persistent default-heap buffer.
-  Each changed corner transfers a 36-byte vertex and a 16-byte ray normal.
-  Position changes request BLAS refit on the next ray use. Normal-only edits
+- `RhiDeviceInfo::SupportsDynamicMeshUpdates` enables the D3D12 path.
+  Set `section.PreferCompute` before constructing or replacing the section.
+  With `false`, adjacent dirty pages are coalesced into copies to a persistent
+  default-heap buffer. Each uploaded corner costs a 36-byte vertex and a
+  16-byte ray normal. Both paths use this full format for initial geometry
+  and out-of-order replay.
+- With `PreferCompute = true` (the default), initialization also uploads a
+  4-byte link per expanded corner. Each chain visits all corners of one
+  source ID in this section, in triangle order. Subsequent edits send the
+  head index and final XYZ once per changed chain (16 bytes, including
+  normal-only changes). A position dispatch scatters to all copies. After a
+  UAV barrier, a second dispatch computes area-weighted normals and writes
+  both the raster and ray streams. It reads the CPU normal for a shared
+  boundary (12 extra bytes), so other sections need not be resident. A
+  normal-only section skips the position dispatch. UVs remain untouched.
+  The CPU still derives snapshot normals for change detection, shared
+  boundaries, fallback and replay. This path reduces upload traffic and
+  adds compute work. Measure both paths on the target scene.
+- Position changes request BLAS refit on the next ray use. Normal-only edits
   update shading without touching the BLAS. Replacing a section creates a new
   buffer and BLAS for that section. A changed ray-table layout can still require
   repacking the scene table. TLAS construction follows the existing scene path.
   Vulkan and Metal cache a full expansion per changed section snapshot.
 - Enable the GPU profiler to inspect `DynamicMeshUploadBytes`,
-  `DynamicMeshInitializations`, `DynamicMeshBlasBuilds` and
-  `DynamicMeshBlasRefits` on D3D12. Upload bytes count CPU staging for vertices
-  and the packed normal stream. Ray-table headers and static rows are measured
-  separately by `RaySurfaceUploadBytes`. Device-local copies are excluded.
+  `DynamicMeshInitializations`, `DynamicMeshComputeEdits`, `DynamicMeshBlasBuilds`
+  and `DynamicMeshBlasRefits` on D3D12. Upload bytes count written staging
+  data, including initial links, packed normals and sparse updates. Compute
+  edits count source chains per section, including affected neighbors.
+  `StaticMeshBlasBuilds` and `StaticMeshBlasInputBytes` count newly built
+  static BLAS and their vertex inputs, excluding skinned geometry. The latter
+  only describes uploads when each input is newly allocated in that frame.
+  Ray-table headers and static rows are measured separately by
+  `RaySurfaceUploadBytes`. Device-local copies are excluded.
 
 ### Camera-relative mesh visibility
 

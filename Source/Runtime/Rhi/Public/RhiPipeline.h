@@ -8,6 +8,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <vector>
 
 namespace libe
 {
@@ -90,6 +91,8 @@ namespace libe
         RhiSkinningDesc Skinning = {};
         bool UsesSurfaceMaterials = false;
         uint32_t DynamicVertexCount = 0;
+        std::span<const std::byte> DynamicShader = {};
+        std::span<const uint32_t> DynamicCornerIds = {};
     };
 
     // Native resources retain the device; recorded draw commands retain this object.
@@ -123,6 +126,7 @@ namespace libe
         const void* m_deviceIdentity = nullptr;
         uint32_t m_vertexCount = 0;
         bool m_dynamic = false;
+        std::vector<bool> m_dynamicHeads;
         uint64_t m_uploadedRevision = 0;
         RhiPipelineTextures m_textures{};
         bool m_samplesTexture = false;

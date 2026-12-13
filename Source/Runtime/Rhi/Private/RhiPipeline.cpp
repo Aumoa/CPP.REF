@@ -54,6 +54,13 @@ namespace libe
         }
         const auto& skin = desc.Skinning;
         const bool hasSkinning = !skin.Vertices.empty();
+        if ((!desc.DynamicShader.empty() || !desc.DynamicCornerIds.empty()) &&
+            (!desc.DynamicVertexCount || desc.DynamicShader.empty() ||
+                desc.DynamicCornerIds.size() != desc.DynamicVertexCount ||
+                desc.DynamicVertexCount > std::numeric_limits<uint32_t>::max() / 56u))
+        {
+            throw std::invalid_argument("Invalid dynamic mesh compute input.");
+        }
         if (desc.DynamicVertexCount && (!device.GetInfo().SupportsDynamicMeshUpdates ||
             geometry || !desc.Vertices.empty() || hasSkinning || !desc.WritesGBuffer ||
             desc.DynamicVertexCount % 3 != 0 ||

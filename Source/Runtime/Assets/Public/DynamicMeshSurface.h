@@ -12,6 +12,8 @@ namespace libe
         MeshGeometry Geometry;
         // Shared IDs describe one smooth vertex across sections, even at a UV seam.
         std::vector<uint32_t> SourceVertexIds;
+        // Prefer GPU fan updates when supported. The CPU snapshot is always available.
+        bool PreferCompute = true;
     };
 
     struct DynamicMeshPositionEdit
@@ -28,6 +30,9 @@ namespace libe
         uint64_t Revision = 0;
         std::array<Vector3f, kSize> Positions{};
         std::array<Vector3f, kSize> Normals{};
+        // Only the first corner of each section-local fan carries a stamp.
+        std::array<uint64_t, kSize> FanRevisions{};
+        uint32_t SharedFans = 0;
     };
 
     struct DynamicMeshSnapshot

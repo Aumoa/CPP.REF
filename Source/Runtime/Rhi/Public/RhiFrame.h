@@ -117,6 +117,14 @@ namespace libe
         uint32_t Count;
     };
 
+    struct RhiVertexEdit
+    {
+        uint32_t FirstCorner;
+        std::array<float, 3> Position;
+        // Adjacent sections can be culled or independently resident.
+        std::optional<std::array<float, 3>> SharedNormal;
+    };
+
     // Packed triangle-list slices, in destination order. The first update covers
     // the whole buffer. Advance the revision only after successful submission.
     struct RhiVertexUpdate
@@ -126,6 +134,8 @@ namespace libe
         bool PositionsChanged;
         std::vector<RhiVertexRange> Ranges;
         std::vector<RhiVertex> Vertices;
+        // Alternatively, sorted fan heads. Ranges still describe the ray normal copies.
+        std::vector<RhiVertexEdit> Edits = {};
     };
 
     struct RhiSkinningJob
