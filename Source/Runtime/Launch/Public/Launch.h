@@ -1,7 +1,7 @@
 #pragma once
 
 #include "PlatformDefines.h"
-#if PLATFORM_ANDROID
+#if PLATFORM_ANDROID || PLATFORM_IOS
 #include "WindowSurface.h"
 #else
 #include "WindowDesc.h"
@@ -11,7 +11,7 @@
 
 namespace libe
 {
-#if PLATFORM_ANDROID
+#if PLATFORM_ANDROID || PLATFORM_IOS
     class RhiSwapchain;
 
     struct ApplicationDesc

@@ -60,6 +60,9 @@ namespace libe
 #if PLATFORM_ANDROID
         // Android owns the window. Close it before returning from the destruction callback.
         void AttachWindow(uintptr_t windowHandle, void* assetManager);
+#elif PLATFORM_IOS
+        // Borrow a UIKit view until its window scene disconnects.
+        void AttachWindow(uintptr_t viewHandle);
 #else
         void OpenWindow(const WindowDesc& desc);
         void ActivateWindow() const noexcept;

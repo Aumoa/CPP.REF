@@ -76,6 +76,24 @@ the activity. Other input is drained without gameplay routing. Callback failures
 are logged and finish the activity. No game state is persisted across recreation.
 See the [APK smoke check](NativeBuild.md#android-development-apk).
 
+## iOS window scenes
+
+The native iOS app uses the same synchronous `GetApplicationDesc().Render`
+contract as Android. Launch supplies `UIApplicationMain`, a single-window
+[UIKit scene delegate](https://developer.apple.com/documentation/uikit/uiscenedelegate)
+and a root view controller. The controller owns the platform and graphics state.
+`IOSPlatform` borrows the UIView and reports its current bounds in pixels using
+the display scale. MetalRhi attaches its own CAMetalLayer below the view's
+backing layer and removes it during swapchain shutdown.
+
+Activation and layout changes redraw on the main thread when the view has a
+nonzero drawable extent. Resigning active suppresses drawing. Backgrounding
+releases the swapchain before the device. Reactivation recreates both and
+redraws. Scene disconnection also detaches the view. C++ render failures are
+logged and disconnect graphics without unwinding through UIKit.
+The [development app](NativeBuild.md#ios-development-app) has no continuous
+game loop, gameplay input routing or state persistence.
+
 ## Dedicated server
 
 [Server targets](BuildTool.md#build-a-dedicated-server) use the console entry

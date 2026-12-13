@@ -12,13 +12,15 @@ public sealed class LaunchGenerationTests
     [InlineData("Linux", "WindowedExecutable", "Console")]
     [InlineData("MacOS", "WindowedExecutable", "Console")]
     [InlineData("Android", "WindowedExecutable", "Android")]
+    [InlineData("iOS", "WindowedExecutable", "iOS")]
+    [InlineData("iOSSimulator", "WindowedExecutable", "iOS")]
     public async Task RuntimeProductReusesRealLaunchRulesWithoutEditorDependencies(string platform, string outputKind, string entryDirectory)
     {
         using var fixture = new GenerationFixture();
         fixture.CopyEngineRuntime();
         fixture.Module("Entry", "PrivateDependencies = [\"libe.Launch\"],");
         fixture.Targets["Targets/Test.Target.json"]["outputKind"] = outputKind;
-        var architecture = platform is "MacOS" or "Android" ? "arm64" : "x64";
+        var architecture = platform is "Windows" or "Linux" ? "x64" : "arm64";
         (await fixture.GenerateAsync("Test", "--platform", platform, "--architecture", architecture)).AssertSuccess();
         if (platform == "Windows")
         {
@@ -41,14 +43,16 @@ public sealed class LaunchGenerationTests
                 platform, architecture, "Debug", "build-plan.json"));
             Assert.Contains("libe.Launch", plan);
             Assert.Contains("test.Entry", plan);
-            Assert.Contains($"Launch/Entry/{entryDirectory}/Main.cpp", plan);
+            var entryFile = entryDirectory == "iOS" ? "Main.mm" : "Main.cpp";
+            Assert.Contains($"Launch/Entry/{entryDirectory}/{entryFile}", plan);
             Assert.DoesNotContain("Launch/Entry/Windows/Main.cpp", plan);
             var modules = System.Text.Json.Nodes.JsonNode.Parse(plan)!["Modules"]!.AsArray();
             Assert.True(modules.Single(module => module!["Id"]!.GetValue<string>() == "libe.Launch")!["LinkWholeArchive"]!.GetValue<bool>());
-            if (platform == "Android")
+            if (platform is "Android" or "iOS" or "iOSSimulator")
             {
-                Assert.Contains("libe.AndroidPlatform", plan);
-                Assert.Contains("libe.VulkanRhi", plan);
+                Assert.Contains(platform == "Android" ? "libe.AndroidPlatform" : "libe.IOSPlatform", plan);
+                Assert.Contains(platform == "Android" ? "libe.VulkanRhi" : "libe.MetalRhi", plan);
+                Assert.DoesNotContain("Cocoa", plan);
                 Assert.DoesNotContain("libe.ManagedHost", plan);
                 Assert.DoesNotContain("libe.Engine", plan);
             }

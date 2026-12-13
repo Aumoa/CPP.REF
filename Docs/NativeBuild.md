@@ -65,10 +65,38 @@ done
 Apple Clang uses the SDK from `xcrun` and a minimum deployment target of iOS 17.0.
 The Mach-O platform must be `IOSSIMULATOR` for `iphonesimulator` and `IOS` for
 `iphoneos`. VS Code emits build tasks and compile commands without a host launch.
-BuildTool supports native static libraries and console executables, including
-Objective-C++ and system frameworks. Windowed apps, shaders, managed startup,
-app bundles, signing and device installation remain unsupported. The device build
-checks compilation and linking only.
+BuildTool supports native static libraries, console executables and UIKit apps
+with Objective-C++ and system frameworks. Shaders and managed startup remain unsupported.
+
+### iOS development app
+
+`MobileSmokeApp` shares the Android sample's render callback. A Development
+`WindowedExecutable` game without runtime assets can be packaged from the engine root.
+
+```bash
+# Build, install, launch, capture and remove a temporary iPhone 17 simulator.
+bash Scripts/RunMobileSmokeIOS.sh --app
+
+# Keep the app running on an existing booted simulator for interactive testing.
+bash Scripts/RunMobileSmokeIOS.sh --app booted
+
+# Package without launching. Use iOS for the unsigned device build.
+dotnet run --project Source/Tools/BuildTool -- package --project Samples/MobileSmoke --engine . \
+    --target MobileSmokeApp --platform iOSSimulator
+```
+
+The script also accepts the UDID of a booted simulator in place of `booted`. It
+reinstalls and relaunches `dev.libe.mobilesmoke` on that simulator. Check
+`Samples/MobileSmoke/Artifacts/Tests/MobileSmokeApp/iOSSimulator/{render.log,frame.png}`.
+Expect blue in portrait and orange in landscape. Switch apps and return, then
+terminate and reopen. Each return should redraw at the current pixel dimensions.
+See the [UIKit lifecycle](PlatformBootstrap.md#ios-window-scenes).
+
+The package layout is
+`Samples/MobileSmoke/Artifacts/Packages/MobileSmokeApp/<platform>/arm64/Development/MobileSmokeApp.app`.
+BuildTool generates Info.plist and signs and verifies simulator bundles with an
+ad hoc signature. Device bundles require separate Apple signing and provisioning
+before installation. BuildTool does not produce an IPA.
 
 ## Android arm64
 
@@ -492,7 +520,7 @@ Include-search file membership is fingerprinted conservatively across selected i
 
 Action state is deleted before execution and published atomically only after successful output/dependency hashing. Failed or cancelled actions cannot make partial output current. A successful independent action may still be reused after another action fails. Archives are recreated from the current object list, so removed source members cannot survive an ar update. Missing/corrupt cache state triggers work instead of being authoritative.
 
-Source/rule/toolchain changes during a running build are currently unsupported; finish editing before starting the build. There is no PCH, unity build, C++ language module/header-unit scheduler, general HeaderTool/generated-header task graph, shared-library pipeline, remote cache/execution or installer creation. MSVC dependency reports containing module/header-unit imports are explicitly rejected. Apple Clang compiles Objective-C++ and links declared SDK frameworks. Apple executable outputs are bare Mach-O binaries. See [iOS arm64](#ios-arm64) for simulator execution.
+Source/rule/toolchain changes during a running build are currently unsupported; finish editing before starting the build. There is no PCH, unity build, C++ language module/header-unit scheduler, general HeaderTool/generated-header task graph, shared-library pipeline, remote cache/execution or installer creation. MSVC dependency reports containing module/header-unit imports are explicitly rejected. Apple Clang compiles Objective-C++ and links declared SDK frameworks. Apple builds emit Mach-O binaries. The iOS package step also creates an app bundle. See [iOS arm64](#ios-arm64) for simulator execution.
 
 ## Validation
 

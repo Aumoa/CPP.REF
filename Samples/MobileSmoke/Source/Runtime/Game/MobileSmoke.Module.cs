@@ -6,10 +6,11 @@ public sealed class MobileSmoke : ModuleRules
 {
     public override ModuleDefinition Evaluate(BuildContext context)
     {
-        var activity = context.OutputKind == TargetOutputKind.WindowedExecutable;
-        if (activity && context.Platform != "Android")
+        var app = context.OutputKind == TargetOutputKind.WindowedExecutable;
+        var ios = context.Platform is "iOS" or "iOSSimulator";
+        if (app && context.Platform != "Android" && !ios)
         {
-            throw new InvalidOperationException("MobileSmokeApp requires Android. Use MobileSmoke for the console test.");
+            throw new InvalidOperationException("MobileSmokeApp requires Android or iOS. Use MobileSmoke for the console test.");
         }
 
         return new()
@@ -19,15 +20,15 @@ public sealed class MobileSmoke : ModuleRules
             PublicIncludePaths = [],
             PrivateIncludePaths = ["Private"],
             TestPaths = [],
-            PrivateDependencies = activity ? ["libe.Launch"] : ["libe.Core"],
+            PrivateDependencies = app ? ["libe.Launch"] : ["libe.Core"],
             PrivateDefinitions =
             [
                 context.Platform == "Android" ? "LIBE_EXPECT_ANDROID=1" : "LIBE_EXPECT_ANDROID=0",
-                context.Platform is "iOS" or "iOSSimulator" ? "LIBE_EXPECT_IOS=1" : "LIBE_EXPECT_IOS=0",
+                ios ? "LIBE_EXPECT_IOS=1" : "LIBE_EXPECT_IOS=0",
                 context.Platform == "iOSSimulator" ? "LIBE_EXPECT_SIMULATOR=1" : "LIBE_EXPECT_SIMULATOR=0",
-                activity ? "LIBE_SMOKE_ACTIVITY=1" : "LIBE_SMOKE_ACTIVITY=0",
+                app ? "LIBE_SMOKE_APP=1" : "LIBE_SMOKE_APP=0",
             ],
-            SystemLibraries = activity ? ["log"] : [],
+            SystemLibraries = app && context.Platform == "Android" ? ["log"] : [],
         };
     }
 }

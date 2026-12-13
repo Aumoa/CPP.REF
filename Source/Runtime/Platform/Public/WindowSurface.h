@@ -11,10 +11,11 @@ namespace libe
         Xlib,
         Cocoa,
         Android,
+        UIKit,
     };
 
     // Borrowed native handles. Valid only while their PlatformApplication window is alive.
-    // Cocoa uses the content NSView. Android borrows the activity's ANativeWindow.
+    // Cocoa and UIKit use the content NSView and UIView respectively. Android borrows ANativeWindow.
     // Dimensions are drawable backing pixels.
     // Zero extent means that presentation must be suspended (for example while minimized).
     struct WindowSurface

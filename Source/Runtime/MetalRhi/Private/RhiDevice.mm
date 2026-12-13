@@ -1,4 +1,5 @@
 #include "RhiDeviceState.h"
+#include "PlatformDefines.h"
 
 #include <stdexcept>
 #include <utility>
@@ -15,10 +16,11 @@ namespace libe
             throw std::logic_error("RHI device is already initialized.");
         }
 
+        constexpr auto kWindowSystem = PLATFORM_IOS ? WindowSystem::UIKit : WindowSystem::Cocoa;
         if (surface.System != WindowSystem::Unknown &&
-            (surface.System != WindowSystem::Cocoa || surface.WindowHandle == 0))
+            (surface.System != kWindowSystem || surface.WindowHandle == 0))
         {
-            throw std::invalid_argument("Metal requires a Cocoa window surface.");
+            throw std::invalid_argument("Metal requires a native view for this platform.");
         }
 
         @autoreleasepool

@@ -1,11 +1,13 @@
 #include "PlatformDefines.h"
 #include "String_.h"
 
-#if LIBE_SMOKE_ACTIVITY
+#if LIBE_SMOKE_APP
 #include "Launch.h"
 #include "RhiSwapchain.h"
-#include <android/log.h>
 #include <stdexcept>
+#endif
+#if LIBE_SMOKE_APP && PLATFORM_ANDROID
+#include <android/log.h>
 #else
 #include <cstdio>
 #endif
@@ -34,14 +36,18 @@ namespace
     }
 }
 
-#if LIBE_SMOKE_ACTIVITY
+#if LIBE_SMOKE_APP
 libe::ApplicationDesc libe::GetApplicationDesc()
 {
     if (!RunSmokeTest())
     {
         throw std::runtime_error("MobileSmoke failed");
     }
+#if PLATFORM_ANDROID
     __android_log_write(ANDROID_LOG_INFO, "MobileSmoke", "MobileSmoke passed");
+#else
+    std::puts("MobileSmoke passed");
+#endif
 
     return ApplicationDesc
     {
