@@ -4,6 +4,7 @@
 #include "NativeGameApi.h"
 #include "WeakPtr.h"
 #include <cstdint>
+#include <numbers>
 #include <optional>
 #include <span>
 
@@ -28,8 +29,32 @@ namespace libe
         WeakPtr<Actor> Owner;
     };
 
+    struct CapsuleMove
+    {
+        Vector3f Feet;
+        Vector3f Displacement;
+        float Radius = 0.0f;
+        float Height = 0.0f;
+        float MaxStepHeight = 0.0f;
+        float MaxSlopeRadians = std::numbers::pi_v<float> / 4.0f;
+        float GroundSnapDistance = 0.0f;
+        uint32_t CollisionLayers = ~uint32_t{0};
+        const Actor* IgnoredActor = nullptr;
+    };
+
+    struct CapsuleMoveResult
+    {
+        Vector3f Feet;
+        bool WasBlocked = false;
+        bool StartedOverlapping = false;
+    };
+
     // Query downward along world -Y from Origin. Only available during Play.
     LIBE_GAME_API std::optional<GroundHit> FindGround(Scene& scene, const GroundQuery& query);
+
+    // Resolve a world-space displacement for an upright capsule during Play.
+    // Height includes both hemispheres. The caller owns and applies the resulting pose.
+    LIBE_GAME_API CapsuleMoveResult MoveCapsule(Scene& scene, const CapsuleMove& move);
 
     // Refresh the snapshot after editing box colliders or their transforms during a tick.
     // The first query and each simulation update also synchronize the scene.

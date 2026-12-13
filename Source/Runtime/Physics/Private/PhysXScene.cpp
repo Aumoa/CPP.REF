@@ -1,4 +1,5 @@
 #include "BoxColliderComponent.h"
+#include "PhysXCapsuleMovement.h"
 #include "PhysicsQueries.h"
 #include "RigidBodyComponent.h"
 #include "Scene.h"
@@ -264,6 +265,13 @@ namespace libe
                     .Distance = hit.distance,
                     .Owner = GetColliderOwner(*hit.actor),
                 };
+            }
+
+            CapsuleMoveResult MoveCapsule(Scene& scene, const CapsuleMove& move)
+            {
+                auto* native = move.CollisionLayers == 0 ? nullptr : GetQueryScene(scene);
+                QueryFilter filter(move.IgnoredActor);
+                return physics::SweepCapsule(native, move, MakeQueryFilterData(move.CollisionLayers), filter);
             }
 
             bool SetHeightField(Actor& actor, const HeightField& field, uint32_t layers)
@@ -647,6 +655,19 @@ namespace libe
             return physics->FindGround(scene, query);
         }
         return std::nullopt;
+    }
+
+    CapsuleMoveResult MoveCapsule(Scene& scene, const CapsuleMove& move)
+    {
+        if (auto* physics = GetPhysics(&scene))
+        {
+            return physics->MoveCapsule(scene, move);
+        }
+        return CapsuleMoveResult
+        {
+            .Feet = move.Feet,
+            .WasBlocked = true,
+        };
     }
 
     void RefreshPhysicsColliders(Scene& scene)

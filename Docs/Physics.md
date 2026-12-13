@@ -93,3 +93,44 @@ returning and retains the previous collision data if any chunk fails.
 Duplicate chunk IDs are accepted. Call the full installation function again
 after rebuilding the CPU field. Runtime terrain registrations are scoped to
 the Play scene and do not serialize into authored scene assets.
+
+## Kinematic capsule movement
+
+Call `MoveCapsule` from the game tick on the Play scene that contains the
+colliders. Pass world-space starting feet and displacement, the capsule
+radius and its full height including both rounded ends. The game owns the
+pose and applies the result. This query does not add a rigid body or apply
+impulses to other bodies.
+
+```cpp
+auto transform = character.GetTransform();
+const auto move = libe::MoveCapsule(scene, libe::CapsuleMove
+{
+    .Feet = transform.Position,
+    .Displacement = desiredDisplacement,
+    .Radius = 0.18f,
+    .Height = 1.25f,
+    .MaxStepHeight = 0.34f,
+    .GroundSnapDistance = 0.34f,
+    .CollisionLayers = kGroundLayer | kObstacleLayer,
+    .IgnoredActor = &character,
+});
+transform.Position = move.Feet;
+character.SetTransform(transform);
+```
+
+Capsule dimensions and distances use scene units. The walkable angle is in
+radians, measured from +Y, and defaults to 45 degrees. Continuous PhysX
+sweeps stop at blocking contacts and project the remaining displacement along
+their faces. A horizontal move from floor contact can lift by up to
+`MaxStepHeight`, continue horizontally if the capsule fits, and land on a
+walkable surface. With `GroundSnapDistance` set, a level or descending move
+can also follow a lower floor within that range. Set either distance to zero
+to disable that behavior. The game supplies gravity, jumps and any additional
+movement rules.
+
+The capsule sweeps with a small separation tolerance. If a move starts
+inside a collider, it returns the starting pose with `StartedOverlapping`
+set. The caller resolves teleports or spawn overlap. Outside Play it returns
+the starting pose with `WasBlocked` set. Use the same layer mask and
+`FindGround` for short ankle probes when driving foot IK.

@@ -189,6 +189,15 @@ void VerifyPhysicsQueries()
     Require(lowered && Near(lowered->Position[1], -0.2f) && Near(lowered->Normal[1], 1.0f),
         "Physics query: the successful terrain batch did not expose the lowered surface.");
 
+    const auto snapped = MoveCapsule(*scene, CapsuleMove
+    {
+        .Feet = Vector3f(10.25f, 0.0f, 0.25f),
+        .Radius = 0.06f,
+        .Height = 0.4f,
+        .GroundSnapDistance = 0.3f,
+        .CollisionLayers = kTerrainLayer,
+    });
+    Require(Near(snapped.Feet[1], -0.2f), "Physics capsule: ground snap used an old terrain shape.");
     query.Origin[0] = 11.75f;
     Require(Near(FindGround(*scene, query)->Position[1], 0.0f), "Physics query: the unaffected terrain changed.");
     terrain->SetActive(false);
@@ -200,4 +209,121 @@ void VerifyPhysicsQueries()
     scene->EndPlay();
     Require(!lifecycle->SawGroundAtEnd && !FindGround(*scene, query),
         "Physics query: end play exposed the old collision world.");
+}
+
+void VerifyCapsuleMovement()
+{
+    using namespace libe;
+    const auto scene = MakeShared<Scene>();
+    AddBox(*scene, Vector3f(0.0f, -0.5f, 0.0f), Vector3f(30.0f, 1.0f, 24.0f), kBoxLayer);
+    AddBox(*scene, Vector3f(0.6f, 0.15f, 0.0f), Vector3f(1.2f, 0.3f, 1.5f), kUpperLayer);
+    AddBox(*scene, Vector3f(0.6f, 0.15f, 3.0f), Vector3f(1.2f, 0.3f, 1.5f), kUpperLayer);
+    AddBox(*scene, Vector3f(0.6f, 1.47f, 3.0f), Vector3f(1.2f, 0.20f, 1.5f), kUpperLayer);
+    AddBox(*scene, Vector3f(0.6f, 0.175f, -3.0f), Vector3f(1.2f, 0.35f, 1.5f), kUpperLayer);
+    AddBox(*scene, Vector3f(2.0f, 1.0f, 7.0f), Vector3f(0.04f, 2.0f, 4.0f), kUpperLayer);
+
+    AddBox(*scene, Vector3f(0.6f, 0.015f, -5.0f), Vector3f(1.2f, 0.03f, 1.0f), kUpperLayer);
+
+    const auto slope = scene->CreateActor();
+    slope->GetTransform().Position = Vector3f(0.0f, 0.0f, -7.0f);
+    std::array ramp
+    {
+        Vector3f(0.0f, 0.0f, 0.0f), Vector3f(1.0f, 1.7f, 0.0f),
+        Vector3f(0.0f, 0.0f, 1.0f), Vector3f(1.0f, 1.7f, 1.0f),
+    };
+    HeightField rampField;
+    Require(rampField.TryRebuild(HeightFieldSource
+    {
+        .CellsX = 1,
+        .CellsZ = 1,
+        .NominalSize = Vector2<double>(1.0, 1.0),
+        .Positions = ramp,
+    }, HeightFieldSettings
+    {
+        .BaseSpacing = 1.0,
+        .FinestSpacing = 1.0,
+        .ChunkCells = 1,
+    }).has_value(), "Physics capsule: could not build the slope fixture.");
+    scene->BeginPlay();
+    Require(SetHeightFieldCollision(*slope, rampField, kTerrainLayer), "Physics capsule: could not register the slope.");
+
+    CapsuleMove request
+    {
+        .Feet = Vector3f(-0.5f, 0.0f, 0.0f),
+        .Displacement = Vector3f(0.04f, 0.0f, 0.0f),
+        .Radius = 0.18f,
+        .Height = 1.25f,
+        .MaxStepHeight = 0.34f,
+        .GroundSnapDistance = 0.34f,
+        .CollisionLayers = kBoxLayer | kUpperLayer | kTerrainLayer,
+    };
+    const auto walk = [&](int frames)
+    {
+        for (int frame = 0; frame < frames; ++frame)
+        {
+            const auto moved = MoveCapsule(*scene, request);
+            Require(!moved.StartedOverlapping, "Physics capsule: walking produced an overlapping pose.");
+            request.Feet = moved.Feet;
+        }
+    };
+    walk(32);
+    Require(request.Feet[0] > 0.5f && Near(request.Feet[1], 0.3f),
+        "Physics capsule: small horizontal moves did not climb the allowed step.");
+    walk(34);
+    Require(request.Feet[0] > 1.5f && Near(request.Feet[1], 0.0f),
+        "Physics capsule: walking off the step did not find the lower floor.");
+
+    request.Feet = Vector3f(-0.5f, 0.0f, 3.0f);
+    walk(32);
+    Require(request.Feet[0] < 0.0f && Near(request.Feet[1], 0.0f),
+        "Physics capsule: a step was allowed without standing height above it.");
+    request.Feet = Vector3f(-0.5f, 0.0f, -3.0f);
+    walk(32);
+    Require(request.Feet[0] < 0.0f && Near(request.Feet[1], 0.0f),
+        "Physics capsule: a step higher than the limit was climbed.");
+    request.Feet = Vector3f(-0.5f, 0.0f, -6.5f);
+    walk(32);
+    Require(request.Feet[0] < 0.1f && Near(request.Feet[1], 0.0f),
+        "Physics capsule: a slope steeper than the limit was climbed.");
+
+    request.Feet = Vector3f(-0.5f, 0.0f, -5.0f);
+    request.MaxStepHeight = 0.015f;
+    walk(32);
+    Require(request.Feet[0] < 0.0f && Near(request.Feet[1], 0.0f),
+        "Physics capsule: the rounded foot climbed a ledge above a small step limit.");
+
+    request.Feet = Vector3f(0.0f, 0.0f, 6.0f);
+    request.Displacement = Vector3f(8.0f, 0.0f, 1.6f);
+    const auto slide = MoveCapsule(*scene, request);
+    Require(slide.WasBlocked && !slide.StartedOverlapping && slide.Feet[0] > 1.77f && slide.Feet[0] < 1.82f &&
+        slide.Feet[2] > 7.55f, "Physics capsule: a fast oblique sweep tunneled through the thin wall or lost its slide.");
+
+    request.Feet = Vector3f(2.0f, 0.0f, 7.0f);
+    const auto overlap = MoveCapsule(*scene, request);
+    Require(overlap.StartedOverlapping && overlap.WasBlocked && overlap.Feet == request.Feet,
+        "Physics capsule: an initial intersection was not reported at the starting pose.");
+
+    ramp[1][1] = 0.55f;
+    ramp[3][1] = 0.55f;
+    Require(rampField.TryRebuild(HeightFieldSource
+    {
+        .CellsX = 1,
+        .CellsZ = 1,
+        .NominalSize = Vector2<double>(1.0, 1.0),
+        .Positions = ramp,
+    }, HeightFieldSettings
+    {
+        .BaseSpacing = 1.0,
+        .FinestSpacing = 1.0,
+        .ChunkCells = 1,
+    }).has_value() && SetHeightFieldCollision(*slope, rampField, kTerrainLayer),
+        "Physics capsule: could not replace the steep slope with a walkable ramp.");
+    request.Feet = Vector3f(-0.5f, 0.0f, -6.5f);
+    request.Displacement = Vector3f(0.04f, 0.0f, 0.0f);
+    request.MaxStepHeight = 0.0f;
+    walk(35);
+    Require(request.Feet[0] > 0.55f && request.Feet[1] > 0.3f,
+        "Physics capsule: walking up a gentle slope depended on enabling step-up.");
+
+    scene->EndPlay();
 }

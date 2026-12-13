@@ -67,6 +67,7 @@ extern "C" const libe::NativeObjectApi* LibeGetObjectBindingApi() noexcept;
 
 #if LIBE_TEST_PIE_PHYSICS
 void VerifyPhysicsQueries();
+void VerifyCapsuleMovement();
 #endif
 
 namespace
@@ -4710,6 +4711,7 @@ namespace
 
 #if LIBE_TEST_PIE_PHYSICS
             VerifyPhysicsQueries();
+            VerifyCapsuleMovement();
 #endif
             VerifyPlayInEditor(engine, *scene, box);
             VerifyShadows(engine, *scene, *camera, *box, *light);
