@@ -84,6 +84,8 @@ namespace libe
 
         void BeginPlay();
         void EndPlay() noexcept;
+        // Counts simulation deltas from BeginPlay and returns zero outside Play.
+        double GetPlayTimeSeconds() const noexcept;
         void DispatchPointerPressed(const Vector3f& nearPoint, const Vector3f& farPoint);
 
         LIBEFUNCTION()

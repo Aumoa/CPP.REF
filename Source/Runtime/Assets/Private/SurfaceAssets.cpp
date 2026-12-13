@@ -138,6 +138,17 @@ namespace libe
         m_receivesFaceShadow(receivesFaceShadow), m_hasExplicitVertexOffsetProperties(hasExplicitVertexOffsetProperties), m_rayId(rayId),
         m_parameterSchemaIdentity(ParameterSchema(m_properties))
     {
+        const auto time = std::ranges::find(m_properties, true, &SurfaceProperty::UsesSceneTime);
+        if (time != m_properties.end())
+        {
+            const auto scale = std::ranges::find(m_properties, true, &SurfaceProperty::IsSceneTimeScale);
+            m_sceneTimeBinding = SurfaceSceneTimeBinding
+            {
+                .TimeSlot = static_cast<std::size_t>(time - m_properties.begin()),
+                .ScaleSlot = scale == m_properties.end() ? std::nullopt
+                    : std::optional(static_cast<std::size_t>(scale - m_properties.begin())),
+            };
+        }
     }
 
     uint64_t Shader::GetParameterSchemaIdentity() const noexcept
@@ -193,6 +204,11 @@ namespace libe
     std::span<const SurfaceProperty> Shader::GetProperties() const noexcept
     {
         return m_properties;
+    }
+
+    const std::optional<SurfaceSceneTimeBinding>& Shader::GetSceneTimeBinding() const noexcept
+    {
+        return m_sceneTimeBinding;
     }
 
     std::span<const std::byte> Shader::GetPixelShader() const noexcept
@@ -341,6 +357,8 @@ namespace libe
 
         std::vector<SurfaceProperty> properties;
         properties.reserve(count);
+        bool hasSceneTime = false;
+        bool hasSceneTimeScale = false;
         for (uint32_t index = 0; index < count; ++index)
         {
             auto propertyName = reader.Text();
@@ -353,15 +371,22 @@ namespace libe
                 .UsesAnimationPreviewTime = previewTimeProperty == index + 1,
                 .IsColor = (type & 0x100u) != 0,
                 .AffectsVertexOffset = (type & 0x200u) != 0,
+                .UsesSceneTime = (type & 0x400u) != 0,
+                .IsSceneTimeScale = (type & 0x800u) != 0,
             };
-            if ((type & ~0x3ffu) != 0 || property.ComponentCount < 1 || property.ComponentCount > 4 ||
+            const uint32_t timeBindings = static_cast<uint32_t>(property.UsesAnimationPreviewTime) +
+                static_cast<uint32_t>(property.UsesSceneTime) + static_cast<uint32_t>(property.IsSceneTimeScale);
+            if ((type & ~0xfffu) != 0 || property.ComponentCount < 1 || property.ComponentCount > 4 ||
                 (property.IsColor && property.ComponentCount != 4) ||
                 (property.AffectsVertexOffset && !hasExplicitVertexOffsetProperties) ||
-                (property.UsesAnimationPreviewTime && property.ComponentCount != 1) ||
+                timeBindings > 1u || (timeBindings != 0u && property.ComponentCount != 1) ||
+                (property.UsesSceneTime && hasSceneTime) || (property.IsSceneTimeScale && hasSceneTimeScale) ||
                 std::ranges::find(properties, property.Name, &SurfaceProperty::Name) != properties.end())
             {
                 throw AssetError(path, "invalid compiled Shader property.");
             }
+            hasSceneTime |= property.UsesSceneTime;
+            hasSceneTimeScale |= property.IsSceneTimeScale;
             for (uint32_t channel = 0; channel < property.ComponentCount; ++channel)
             {
                 const float value = std::bit_cast<float>(reader.Word());
@@ -372,6 +397,10 @@ namespace libe
                 property.Default[channel] = value;
             }
             properties.push_back(std::move(property));
+        }
+        if (hasSceneTimeScale && !hasSceneTime)
+        {
+            throw AssetError(path, "compiled Shader has a scene time scale without a scene time property.");
         }
 
         const auto readStage = [&]()

@@ -38,6 +38,8 @@ float4 TraceTransparency(uint2 pixel)
         input.DepthProjection = projection;
         input.SceneRight = Pass.Rows[0].xyz;
         input.SceneUp = Pass.Rows[1].xyz;
+        input.LightDirection = Pass.RotationOrLight.xyz;
+        input.LightRadiance = Pass.InverseScaleOrRadiance.xyz;
         input.ReflectionsEnabled = uint(Pass.RotationOrLight.w > 0.0);
         input.SurfaceDepth = nearDepth + hit.Distance * forwardRate;
         const uint materialRow = asuint(RaySurfaces[header + 4u].x);

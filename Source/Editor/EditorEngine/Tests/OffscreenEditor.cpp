@@ -3591,6 +3591,217 @@ namespace
         std::cout << "Projected decals follow the current receiver and keep previous frames immutable.\n";
     }
 
+    void VerifyBuiltInWater(WindowRenderer& renderer, const AssetRegistry& assets)
+    {
+        const auto prototype = assets.LoadMaterial("5c4022d4-70f0-493b-aad3-2fab8697864b");
+        const auto shader = prototype->GetShader();
+        const auto clock = shader->GetSceneTimeBinding();
+        Require(clock && clock->ScaleSlot, "Water must bind both a scene clock and a per-material scale.");
+        const auto properties = shader->GetProperties();
+        const auto set = [&](SurfacePropertyValues& values, std::string_view name, std::array<float, 4> value)
+        {
+            const auto property = std::ranges::find(properties, name, &SurfaceProperty::Name);
+            Require(property != properties.end(), "The Water schema is missing a test input.");
+            values[static_cast<std::size_t>(property - properties.begin())] = value;
+        };
+        auto lake = prototype->GetValues();
+        auto pool = lake;
+        set(lake, "WaterUvScale", {4.0f, 4.0f});
+        set(lake, "Swell1", {0.13f, 2.0f, 30.0f, 0.6f});
+        set(lake, "TimeScale", {2.0f});
+        set(lake, "PhaseOffsetSeconds", {0.25f});
+        set(pool, "WaterUvScale", {4.0f, 4.0f});
+        set(pool, "SwellDisplacementScale", {0.0f});
+        set(pool, "RippleStrength", {1.65f});
+        set(pool, "RefractionStrength", {1.4f});
+        set(pool, "AbsorptionRgb", {0.36f, 0.20f, 0.14f});
+        set(pool, "TimeScale", {0.0f});
+        set(pool, "PhaseOffsetSeconds", {0.5f});
+
+        StaticMeshData grid;
+        constexpr uint32_t kSteps = 24;
+        for (uint32_t z = 0; z <= kSteps; ++z)
+        {
+            for (uint32_t x = 0; x <= kSteps; ++x)
+            {
+                const float u = static_cast<float>(x) / kSteps;
+                const float v = static_cast<float>(z) / kSteps;
+                grid.Positions.emplace_back(4.0f * u - 2.0f, 0.0f, 4.0f * v - 2.0f);
+                grid.Uv0.emplace_back(u, v);
+                if (x < kSteps && z < kSteps)
+                {
+                    const uint32_t corner = z * (kSteps + 1) + x;
+                    grid.Indices.insert(grid.Indices.end(),
+                        {corner, corner + kSteps + 1, corner + 1, corner + 1, corner + kSteps + 1, corner + kSteps + 2});
+                }
+            }
+        }
+        const auto waterMesh = MakeShared<StaticMesh>(std::move(grid));
+        const auto scene = MakeShared<Scene>();
+        const auto addMesh = [&](const SharedRef<StaticMesh>& mesh, Vector3f position,
+            Vector3f scale = Vector3f(1.0f, 1.0f, 1.0f))
+        {
+            const auto actor = scene->CreateActor();
+            actor->GetTransform().Position = position;
+            actor->GetTransform().Scale = scale;
+            const auto component = actor->AddComponent<StaticMeshComponent>();
+            component->SetMesh(mesh);
+            return component;
+        };
+        const auto lakeMesh = addMesh(waterMesh, Vector3f(-2.05f, 0.0f, 0.0f));
+        const auto poolMesh = addMesh(waterMesh, Vector3f(2.05f, 0.0f, 0.0f));
+        const auto lakeMaterial = MakeShared<Material>(std::string(), String(u"Lake"), shader, lake, prototype->GetReflectance());
+        const auto poolMaterial = MakeShared<Material>(std::string(), String(u"Pool"), shader, pool, prototype->GetReflectance());
+        lakeMesh->SetMaterial(lakeMaterial);
+        poolMesh->SetMaterial(poolMaterial);
+
+        const auto box = assets.LoadStaticMesh("149344ad-a87f-45c9-bdf5-56beae41e9f6");
+        const auto sphere = assets.LoadStaticMesh("6817a6ba-433f-498b-92cf-97ea454fc1dd");
+        const auto unlit = assets.LoadMaterial("bd7dfc69-0839-4626-9bc9-11704ed4ad74")->GetShader();
+        const auto ground = MakeShared<Material>(std::string(), String(u"Ground"), unlit,
+            SurfacePropertyValues{{0.18f, 0.12f, 0.08f, 1.0f}});
+        const auto tile = MakeShared<Material>(std::string(), String(u"Tile"), unlit,
+            SurfacePropertyValues{{0.12f, 0.48f, 0.62f, 1.0f}});
+        addMesh(box, Vector3f(0.0f, -0.70f, 0.0f), Vector3f(8.4f, 0.1f, 4.1f))->SetMaterial(ground);
+        for (uint32_t index = 0; index < 6; ++index)
+        {
+            addMesh(box, Vector3f(0.40f + 0.62f * index, -0.52f, 0.0f), Vector3f(0.29f, 0.1f, 3.7f))->SetMaterial(tile);
+        }
+        const auto shore = MakeShared<StaticMesh>(StaticMeshData
+        {
+            .Positions =
+            {
+                Vector3f(-4.0f, 0.32f, -1.0f), Vector3f(-2.9f, -0.36f, -1.0f),
+                Vector3f(-4.0f, 0.32f, 1.0f), Vector3f(-2.9f, -0.36f, 1.0f),
+            },
+            .Indices = {0, 2, 1, 1, 2, 3},
+        });
+        addMesh(shore, Vector3f(0.0f))->SetMaterial(ground);
+        addMesh(box, Vector3f(-2.15f, 0.0f, 0.1f), Vector3f(0.48f, 0.65f, 0.8f))->SetMaterial(ground);
+        addMesh(sphere, Vector3f(-0.86f, -0.03f, -0.18f), Vector3f(0.63f, 0.72f, 0.63f))->SetMaterial(ground);
+        const auto sun = scene->CreateActor();
+        sun->GetTransform().Rotation = Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -std::numbers::pi_v<float> / 2.0f);
+        const auto light = sun->AddComponent<DirectionalLightComponent>();
+
+        constexpr uint32_t kExtent = 128;
+        const Camera camera
+        {
+            .Projection = CameraProjection::Orthographic,
+            .OrthographicHeight = 8.4f,
+        };
+        const auto view = [&](float pitch)
+        {
+            return OverlayView{.View = camera.CreateRenderView(Transformf
+            {
+                .Position = Vector3f(0.0f, -6.0f * std::sin(pitch), 6.0f * std::cos(pitch)),
+                .Rotation = Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), pitch),
+            }, RhiViewport{0, 0, kExtent, kExtent})};
+        };
+        RenderSettings settings
+        {
+            .Shadows = ShadowMethod::None,
+            .AmbientOcclusion = AmbientOcclusionMethod::None,
+            .Reflections = ReflectionMethod::None,
+            .SmaaEnabled = false,
+            .ToneMapping = {.Method = ToneMappingMethod::Clamp},
+            .Bloom = {.Enabled = false},
+        };
+        const auto capture = [&](const OverlayView& selectedView)
+        {
+            return CaptureRenderFrame(kExtent, kExtent, *scene, std::span(&selectedView, 1), {}, nullptr, settings);
+        };
+        const auto pixelsChanged = [](const auto& first, const auto& second, uint32_t minX, uint32_t maxX)
+        {
+            std::size_t changed = 0;
+            for (uint32_t y = 0; y < kExtent; ++y)
+            {
+                for (uint32_t x = minX; x < maxX; ++x)
+                {
+                    const auto offset = (y * kExtent + x) * 4;
+                    const int difference = std::abs(int(first[offset]) - second[offset]) +
+                        std::abs(int(first[offset + 1]) - second[offset + 1]) +
+                        std::abs(int(first[offset + 2]) - second[offset + 2]);
+                    changed += difference > 5;
+                }
+            }
+            return changed;
+        };
+
+        auto overhead = view(-std::numbers::pi_v<float> / 2.0f);
+        const auto oblique = view(-0.48f);
+        for (const auto method : {TransparencyMethod::Rasterized, TransparencyMethod::RayTraced})
+        {
+            if (method == TransparencyMethod::RayTraced && !renderer.SupportsRayTracing())
+            {
+                continue;
+            }
+            settings.Transparency = method;
+            lakeMaterial->SetSurface(shader, lake, prototype->GetReflectance());
+            poolMaterial->SetSurface(shader, pool, prototype->GetReflectance());
+            scene->BeginPlay();
+            const auto start = capture(overhead);
+            const auto before = renderer.RenderOffscreen(start);
+            scene->Tick(0.75f);
+            const auto advanced = capture(overhead);
+            const auto after = renderer.RenderOffscreen(advanced);
+            Require(start.Meshes[0].Surface->Values[clock->TimeSlot][0] == 0.25f &&
+                advanced.Meshes[0].Surface->Values[clock->TimeSlot][0] == 1.75f &&
+                advanced.Meshes[1].Surface->Values[clock->TimeSlot][0] == 0.5f &&
+                lakeMaterial->GetValues()[clock->TimeSlot][0] == 0.25f,
+                "Water time was not captured per material without changing the authored phase.");
+            Require(pixelsChanged(before, after, 4, 62) > 100 &&
+                pixelsChanged(before, after, 66, 124) == 0 && renderer.RenderOffscreen(capture(overhead)) == after,
+                "The moving lake, fixed pool, or paused Play render did not match the captured time.");
+            light->SetIntensity(0.0f);
+            const auto unlitWater = renderer.RenderOffscreen(capture(overhead));
+            Require(pixelsChanged(after, unlitWater, 66, 124) > 100, "Water did not use the current scene light.");
+            light->SetIntensity(1.0f);
+            scene->EndPlay();
+            overhead.AnimationPreviewSeconds = 0.75f;
+            const auto preview = renderer.RenderOffscreen(capture(overhead));
+            Require(pixelsChanged(preview, after, 4, 124) == 0 && renderer.RenderOffscreen(capture(overhead)) == preview,
+                "Frozen editor preview did not match the same Play phase.");
+            overhead.AnimationPreviewSeconds.reset();
+            Require(renderer.RenderOffscreen(capture(overhead)) == before, "Ending Play leaked its time into edit rendering.");
+
+            auto optics = pool;
+            set(optics, "RefractionStrength", {0.0f});
+            poolMaterial->SetSurface(shader, optics, prototype->GetReflectance());
+            Require(pixelsChanged(before, renderer.RenderOffscreen(capture(overhead)), 66, 124) > 45,
+                "The flat pool did not refract the floor tile pattern.");
+
+            auto shoreline = lake;
+            set(shoreline, "SwellDisplacementScale", {0.0f});
+            set(shoreline, "FoamWidth", {0.24f});
+            for (const auto& cameraView : {overhead, oblique})
+            {
+                lakeMaterial->SetSurface(shader, shoreline, prototype->GetReflectance());
+                const auto none = renderer.RenderOffscreen(capture(cameraView));
+                auto foam = shoreline;
+                set(foam, "FoamStrength", {0.38f});
+                lakeMaterial->SetSurface(shader, foam, prototype->GetReflectance());
+                const auto weak = renderer.RenderOffscreen(capture(cameraView));
+                set(foam, "FoamStrength", {0.9f});
+                lakeMaterial->SetSurface(shader, foam, prototype->GetReflectance());
+                const auto strong = renderer.RenderOffscreen(capture(cameraView));
+                set(foam, "FoamWidth", {0.45f});
+                lakeMaterial->SetSurface(shader, foam, prototype->GetReflectance());
+                const auto wide = renderer.RenderOffscreen(capture(cameraView));
+                for (const auto& [first, last] : {std::pair{5u, 20u}, std::pair{23u, 38u}, std::pair{43u, 59u}})
+                {
+                    const auto footprint = pixelsChanged(none, strong, first, last);
+                    const auto brighter = pixelsChanged(weak, strong, first, last);
+                    const auto expanded = pixelsChanged(none, wide, first, last);
+                    std::cout << "Water contact pixels: " << footprint << " / " << brighter << " / " << expanded << '\n';
+                    Require(footprint > 8 && brighter > 8 && expanded > footprint,
+                        "Water foam did not independently change strength and width at a contact.");
+                }
+                Require(pixelsChanged(none, wide, 69, 120) == 0, "Water contact foam leaked into the other material.");
+            }
+        }
+        std::cout << "Built-in water plays, previews, refracts and shades independent materials.\n";
+    }
+
     void VerifyTransparency()
     {
         static_assert(ResolveTransparency(RenderSettings().Transparency, false) == TransparencyMethod::Rasterized);
@@ -3643,6 +3854,7 @@ namespace
         };
         WindowRenderer renderer;
         renderer.InitializeOffscreen();
+        VerifyBuiltInWater(renderer, assets);
         RenderSettings settings
         {
             .Shadows = ShadowMethod::None,

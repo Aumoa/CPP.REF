@@ -16,13 +16,17 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
 {
     internal const int MaxProperties = 1024;
     internal const uint CompiledFormat = 0x3453464c; // LFS4, little endian.
-    internal sealed record Property(string Name, bool IsColor, float[] Values, bool AffectsVertexOffset = false);
+    internal sealed record Property(string Name, bool IsColor, float[] Values, bool AffectsVertexOffset = false,
+        bool UsesSceneTime = false, bool IsSceneTimeScale = false);
 
     private sealed record Asset(int Version, string Name, string Domain, string Source, string Entry,
         Dictionary<string, Declaration> Properties, string ShadingModel = "Lit", string? ReflectionEntry = null,
         bool SamplesBaseColorTexture = false, bool CastsFaceShadow = false, string? ToonShadowStrengthProperty = null,
         float ToonLightFeather = 0.0f, bool SamplesOpaqueScene = false, string? VertexOffsetEntry = null,
-        string? AnimationPreviewTimeProperty = null, string[]? VertexOffsetProperties = null);
+        string? AnimationPreviewTimeProperty = null, string[]? VertexOffsetProperties = null,
+        SceneTimeBinding? SceneTime = null);
+
+    private sealed record SceneTimeBinding(string Property, string? ScaleProperty = null);
 
     private sealed record Declaration(string Type, JsonElement Default);
 
@@ -101,7 +105,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         string.IsNullOrWhiteSpace(descriptor.Name) || Encoding.UTF8.GetByteCount(descriptor.Name) > 256 ||
                         !IsIdentifier(descriptor.Entry) || descriptor.Properties.Count > MaxProperties)
                     {
-                        throw new InvalidDataException("Expected a version 1 surface shader with up to two properties and a valid GUID.");
+                        throw new InvalidDataException($"Expected a version 1 surface shader with up to {MaxProperties} properties and a valid GUID.");
                     }
                     if (descriptor.ShadingModel is not ("Lit" or "Unlit" or "Toon" or "ToonFace") ||
                         (descriptor.ReflectionEntry is not null &&
@@ -187,6 +191,25 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                             if (previewTimeSlot < 0)
                             {
                                 throw new InvalidDataException("animationPreviewTimeProperty requires a declared Float property.");
+                            }
+                        }
+                        if (descriptor.SceneTime is { } clock)
+                        {
+                            var timeSlot = Array.FindIndex(properties,
+                                property => property.Name == clock.Property && property.Values.Length == 1);
+                            var scaleSlot = clock.ScaleProperty is null ? -1 : Array.FindIndex(properties,
+                                property => property.Name == clock.ScaleProperty && property.Values.Length == 1);
+                            if (timeSlot < 0 || (clock.ScaleProperty is not null && scaleSlot < 0) ||
+                                timeSlot == scaleSlot || timeSlot == previewTimeSlot ||
+                                (scaleSlot >= 0 && scaleSlot == previewTimeSlot))
+                            {
+                                throw new InvalidDataException("sceneTime requires distinct declared Float properties for time and optional scale, " +
+                                    "separate from animationPreviewTimeProperty.");
+                            }
+                            properties[timeSlot] = properties[timeSlot] with { UsesSceneTime = true };
+                            if (scaleSlot >= 0)
+                            {
+                                properties[scaleSlot] = properties[scaleSlot] with { IsSceneTimeScale = true };
                             }
                         }
                         if (descriptor.ToonShadowStrengthProperty is { } shadowProperty &&
@@ -367,7 +390,8 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                 {
                     WriteText(property.Name);
                     writer.Write(property.Values.Length | (property.IsColor ? 0x100 : 0) |
-                        (property.AffectsVertexOffset ? 0x200 : 0));
+                        (property.AffectsVertexOffset ? 0x200 : 0) |
+                        (property.UsesSceneTime ? 0x400 : 0) | (property.IsSceneTimeScale ? 0x800 : 0));
                     foreach (var value in property.Values)
                     {
                         writer.Write(value);

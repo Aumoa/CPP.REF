@@ -449,6 +449,8 @@ float4 RaySurfacePixel(VertexOutput input) : SV_Target0
     SurfaceInput surface = MakeSurfaceInput(NormalizeSurfaceNormal(input.Normal), input.Uv);
     SetSceneCoordinates(surface, input.Position, float3(Pass.Rows[0].w, Pass.Rows[1].w, Pass.Rows[2].w),
         Pass.RotationOrLight, Pass.InverseScaleOrRadiance);
+    surface.LightDirection = Pass.RayLight.xyz;
+    surface.LightRadiance = Pass.RayRadiance.xyz;
     const float4 color = EvaluateRayTransparency(uint(Pass.RayCameraAndShader.w), surface, asuint(Pass.Viewport.x));
     return float4(color.rgb, saturate(color.a));
 }

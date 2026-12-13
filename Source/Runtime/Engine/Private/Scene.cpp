@@ -72,6 +72,7 @@ namespace libe
         std::vector<SharedPtr<Actor>> PlayingActors;
         std::shared_ptr<AssetRegistry> Assets;
         std::unique_ptr<SceneSimulation> Simulation;
+        std::optional<double> PlayTimeSeconds;
         std::size_t ActorCount = 0;
         std::size_t IterationDepth = 0;
         uint32_t FirstFree = kInvalidIndex;
@@ -139,6 +140,7 @@ namespace libe
             throw std::logic_error("The target registers multiple scene simulation backends.");
         }
 
+        m_state->PlayTimeSeconds = 0.0;
         ForEachActor([&](Actor& actor)
         {
             if (actor.IsActiveInHierarchy())
@@ -157,6 +159,7 @@ namespace libe
     void Scene::EndPlay() noexcept
     {
         m_state->Simulation.reset();
+        m_state->PlayTimeSeconds.reset();
         auto actors = std::move(m_state->PlayingActors);
         for (auto it = actors.rbegin(); it != actors.rend(); ++it)
         {
@@ -176,6 +179,11 @@ namespace libe
                 }
             }
         }
+    }
+
+    double Scene::GetPlayTimeSeconds() const noexcept
+    {
+        return m_state->PlayTimeSeconds.value_or(0.0);
     }
 
     void Scene::DispatchPointerPressed(const Vector3f& nearPoint, const Vector3f& farPoint)
@@ -540,6 +548,11 @@ namespace libe
             bool& Ticking;
         };
         const TickScope tickScope(m_state->IsTicking);
+
+        if (m_state->PlayTimeSeconds)
+        {
+            *m_state->PlayTimeSeconds += static_cast<double>(deltaTime);
+        }
 
         struct TickEntry final
         {

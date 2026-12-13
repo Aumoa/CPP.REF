@@ -1,0 +1,42 @@
+{
+    "version": 1,
+    "name": "libe/Water",
+    "domain": "TranslucentSurface",
+    "shadingModel": "Unlit",
+    "source": "Water.hlsl",
+    "entry": "EvaluateWater",
+    "samplesOpaqueScene": true,
+    "vertexOffsetEntry": "EvaluateWaterOffset",
+    "vertexOffsetProperties": [
+        "WaterUvOrigin", "WaterUvScale", "Swell1", "Swell2", "Swell3", "SwellDisplacementScale",
+        "SuppressionMin", "SuppressionMax", "SuppressionFadeWidth", "PhaseOffsetSeconds"
+    ],
+    "sceneTime": {
+        "property": "PhaseOffsetSeconds",
+        "scaleProperty": "TimeScale"
+    },
+    "properties": {
+        "WaterUvOrigin": { "type": "Float2", "default": [0.5, 0.5] },
+        "WaterUvScale": { "type": "Float2", "default": [1, 1] },
+        "Swell1": { "type": "Float4", "default": [0.025, 2.5, 35, 0.55] },
+        "Swell2": { "type": "Float4", "default": [0.012, 1.8, 100, 0.4] },
+        "Swell3": { "type": "Float4", "default": [0, 1, 0, 0] },
+        "SwellDisplacementScale": { "type": "Float", "default": 1 },
+        "RippleStrength": { "type": "Float", "default": 0.65 },
+        "SuppressionMin": { "type": "Float2", "default": [0, 0] },
+        "SuppressionMax": { "type": "Float2", "default": [0, 0] },
+        "SuppressionFadeWidth": { "type": "Float", "default": 0 },
+        "ShallowTint": { "type": "Color", "default": [0.07, 0.36, 0.34, 1] },
+        "DeepTint": { "type": "Color", "default": [0.01, 0.10, 0.15, 1] },
+        "ColorTransitionDepth": { "type": "Float", "default": 0.6 },
+        "AbsorptionRgb": { "type": "Float3", "default": [2.4, 0.85, 0.65] },
+        "RefractionStrength": { "type": "Float", "default": 0.35 },
+        "CausticsStrength": { "type": "Float", "default": 0 },
+        "CausticsDepth": { "type": "Float", "default": 0.8 },
+        "FoamColor": { "type": "Color", "default": [0.87, 0.96, 0.98, 1] },
+        "FoamStrength": { "type": "Float", "default": 0 },
+        "FoamWidth": { "type": "Float", "default": 0.1 },
+        "TimeScale": { "type": "Float", "default": 1 },
+        "PhaseOffsetSeconds": { "type": "Float", "default": 0 }
+    }
+}

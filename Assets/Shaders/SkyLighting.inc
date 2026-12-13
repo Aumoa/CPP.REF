@@ -1,3 +1,5 @@
+#ifndef LIBE_SKY_LIGHTING_INCLUDED
+#define LIBE_SKY_LIGHTING_INCLUDED
 #include "SkySun.hlsli"
 
 float GetSkyStars(float3 direction)
@@ -52,3 +54,4 @@ float3 GetSkyRadiance(float3 ray, float3 towardSun, float3 sunRadiance)
     return LIBE_SKY_MIX(terrain, sky, terrainBlend) +
         sun * GetSkySunVisibility(sunHeight) * GetSkySunColor(radiance, day);
 }
+#endif
