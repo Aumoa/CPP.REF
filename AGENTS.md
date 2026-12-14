@@ -8,6 +8,7 @@
 ## Work Tracking
 
 - Track engine work in the Kaneo `libegames` workspace, in the `libeEngine` project (`LIB`). Search for an existing issue before starting work and create one if needed. Record scope, acceptance criteria, status, decisions, verification, and the resulting commits in the issue.
+- Give new issues descriptive titles. Kaneo assigns each issue its key. Use that key verbatim in references and handoffs.
 - Use To Do, In Progress, In Review, and Done. Mark blocked issues with the `Blocked` label, record what will unblock them, and add a Blocks relation when the prerequisite has its own issue. Remove the label when the issue can resume.
 - Use parent tasks and subtasks for work with a shared deliverable. Apply the `Epic` label to a parent when the work spans several independently deliverable tasks. Use a sprint label such as `Sprint 2026-12-14` only for work selected for that iteration.
 - For requests from downstream projects, record the use case, proposed public API, constraints, and acceptance criteria in the engine issue. Link any downstream integration issue and record the supported API, validation, commit or version, and adoption notes for the requester. Track downstream implementation in its owning project.
@@ -15,7 +16,7 @@
 ## Commit Messages
 
 - Use `<type>[(scope)]: <summary>` with a concise English imperative summary and an optional scope when it adds clarity.
-- Include the Kaneo issue key after the type and optional scope, as in `fix(rhi): LIB-123 Handle resize after device recovery`. List only issues addressed by that commit.
+- Use the full Kaneo-assigned key after the type and optional scope, as in `fix(rhi): LIB-123 Handle resize after device recovery`. When a commit addresses several issues, write each full key, as in `LIB-123, LIB-124`. List only issues addressed by that commit.
 - Choose the type by purpose: `feat` for new functionality, `fix` for bug fixes, `refactor` for restructuring without behavior changes, `docs` for documentation, `test` for tests, `build` for build configuration and dependencies, `ci` for CI, and `chore` for other maintenance.
 
 ## Domain-Specific Instructions
