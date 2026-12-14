@@ -1,4 +1,5 @@
 #include "SceneEdits.h"
+#include "AssetRegistry.h"
 #include "EditHistory.h"
 #include "PlatformProcess.h"
 #include "ScriptComponentInspectorBridge.h"
@@ -132,11 +133,12 @@ namespace libe
             return archive.TakeFields();
         }
 
-        void ApplyFields(Object& object, const SerializedFields& fields)
+        void ApplyFields(Object& object, const SerializedFields& fields, const AssetRegistry* assets)
         {
             if (!fields.empty())
             {
                 FieldArchive archive(fields);
+                archive.SetReadContext(assets);
                 object.Serialize(archive);
             }
         }
@@ -182,12 +184,13 @@ namespace libe
             };
         }
 
-        void ReplayProperties(Object& object, const PropertyDelta& delta, bool redo, ScriptComponentInspectorBridge* inspector)
+        void ReplayProperties(Object& object, const PropertyDelta& delta, bool redo,
+            ScriptComponentInspectorBridge* inspector, const AssetRegistry* assets)
         {
             const auto& fields = delta.Native.At(redo);
             if (!delta.Managed)
             {
-                ApplyFields(object, fields);
+                ApplyFields(object, fields, assets);
                 return;
             }
 
@@ -202,11 +205,11 @@ namespace libe
             {
                 inspector->RestoreState(object, delta.Managed, redo);
                 // Managed setters may write native fields. Repair only the values that now differ.
-                ApplyFields(object, CompareFields(CaptureFields(object), desired).After);
+                ApplyFields(object, CompareFields(CaptureFields(object), desired).After, assets);
             }
             catch (...)
             {
-                ApplyFields(object, CompareFields(CaptureFields(object), original).After);
+                ApplyFields(object, CompareFields(CaptureFields(object), original).After, assets);
                 throw;
             }
         }
@@ -245,7 +248,8 @@ namespace libe
                                 return static_cast<bool>(Resolve(id));
                             }, [this, id, delta = std::move(delta)](bool redo)
                             {
-                                ReplayProperties(*Resolve(id), delta, redo, m_inspector);
+                                const auto assets = m_assets.lock();
+                                ReplayProperties(*Resolve(id), delta, redo, m_inspector, assets.get());
                             });
                         }
                     },
@@ -254,7 +258,8 @@ namespace libe
                         if (const auto edited = Resolve(id))
                         {
                             const auto delta = CompareProperties(*before, CaptureProperties(*edited, m_inspector), m_inspector);
-                            ReplayProperties(*edited, delta, false, m_inspector);
+                            const auto assets = m_assets.lock();
+                            ReplayProperties(*edited, delta, false, m_inspector, assets.get());
                         }
                     },
                 };

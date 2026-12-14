@@ -13,14 +13,14 @@ public sealed class ToonRendering : ModuleRules
         PublicDependencies = ["libe.Numerics"],
         RuntimeAssets =
         [
-            "../../../Assets/BuiltIn/Shaders/TexturedToon.shader.libeasset",
-            "../../../Assets/BuiltIn/Shaders/TexturedToon.shader.libeasset.meta",
-            "../../../Assets/BuiltIn/Shaders/TexturedToonCloth.shader.libeasset",
-            "../../../Assets/BuiltIn/Shaders/TexturedToonCloth.shader.libeasset.meta",
-            "../../../Assets/BuiltIn/Shaders/TexturedToonFace.shader.libeasset",
-            "../../../Assets/BuiltIn/Shaders/TexturedToonFace.shader.libeasset.meta",
-            "../../../Assets/BuiltIn/Shaders/TexturedToonHair.shader.libeasset",
-            "../../../Assets/BuiltIn/Shaders/TexturedToonHair.shader.libeasset.meta",
+            "BuiltIn/Shaders/TexturedToon.shader.libeasset",
+            "BuiltIn/Shaders/TexturedToon.shader.libeasset.meta",
+            "BuiltIn/Shaders/TexturedToonCloth.shader.libeasset",
+            "BuiltIn/Shaders/TexturedToonCloth.shader.libeasset.meta",
+            "BuiltIn/Shaders/TexturedToonFace.shader.libeasset",
+            "BuiltIn/Shaders/TexturedToonFace.shader.libeasset.meta",
+            "BuiltIn/Shaders/TexturedToonHair.shader.libeasset",
+            "BuiltIn/Shaders/TexturedToonHair.shader.libeasset.meta",
         ],
     };
 }

@@ -100,10 +100,11 @@ public static class EditorStartup
             throw new InvalidDataException($"Expected a version 3 Game manifest: {manifestPath}");
         }
 
-        return new EditorProject(name, manifestPath);
+        var playerTarget = manifest.TryGetProperty("playerTarget", out var target) ? target.GetString() : null;
+        return new EditorProject(name, manifestPath, playerTarget);
     }
 
-    internal sealed record EditorProject(string Name, string ManifestPath)
+    internal sealed record EditorProject(string Name, string ManifestPath, string? PlayerTarget)
     {
         public string Root => Path.GetDirectoryName(ManifestPath)!;
     }

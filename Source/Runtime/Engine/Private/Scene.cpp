@@ -285,6 +285,11 @@ namespace libe
         m_state->Assets = std::move(assets);
     }
 
+    std::shared_ptr<AssetRegistry> Scene::GetAssets() const noexcept
+    {
+        return m_state->Assets;
+    }
+
     SharedRef<StaticMesh> Scene::LoadMesh(const ScriptText& guid) const
     {
         if (!m_state->Assets)
@@ -301,6 +306,24 @@ namespace libe
             throw std::logic_error("This scene has no asset registry.");
         }
         return m_state->Assets->LoadMaterial(guid.ToAscii());
+    }
+
+    SharedRef<Material> Scene::LoadAsset(const AssetRef<Material>& reference) const
+    {
+        if (!m_state->Assets)
+        {
+            throw std::logic_error("This scene has no asset registry.");
+        }
+        return m_state->Assets->LoadMaterial(reference.GetGuid());
+    }
+
+    DataAsset Scene::LoadAsset(const AssetRef<DataAsset>& reference) const
+    {
+        if (!m_state->Assets)
+        {
+            throw std::logic_error("This scene has no asset registry.");
+        }
+        return m_state->Assets->LoadDataAsset(reference.GetGuid());
     }
 
     std::shared_ptr<const ColorTexture> Scene::LoadColorTexture(const ScriptText& guid) const

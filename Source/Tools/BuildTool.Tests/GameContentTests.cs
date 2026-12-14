@@ -60,6 +60,140 @@ public sealed class GameContentTests
     }
 
     [Fact]
+    public async Task DeferredReferenceUsesTypedEdgesAndReportsTheSourceField()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.Module("Entry");
+        var project = await EvaluatedProject.LoadAsync(fixture.WriteDefinitions(), "Test", "Windows", "x64");
+        var assets = Path.Combine(fixture.Root, "Assets");
+        var settings = Path.Combine(fixture.Root, "ProjectSettings");
+        Directory.CreateDirectory(assets);
+        Directory.CreateDirectory(settings);
+        const string sceneGuid = "cfa329d4-2430-4e29-99a4-35d7c528c1b6";
+        const string materialGuid = "285194fa-79c2-4ab3-a9c8-d73ed403b4fe";
+        const string shaderGuid = "aca294eb-7ca3-4218-872a-ed1cc7b2880a";
+        const string absentGuid = "bbcb27b6-f798-48f0-a542-e16e164cca64";
+        await File.WriteAllTextAsync(Path.Combine(settings, "BuildSettings.yaml"), $"version: 1\nscenes: [{sceneGuid}]\n");
+        var scene = Path.Combine(assets, "Probe.libeasset");
+        await File.WriteAllTextAsync(scene + ".meta", $"version: 1\ntype: Scene\nguid: {sceneGuid}\n");
+        await File.WriteAllTextAsync(Path.Combine(assets, "Material.libeasset"), $"version: 1\nshader: {shaderGuid}\n");
+        await File.WriteAllTextAsync(Path.Combine(assets, "Material.libeasset.meta"), $"version: 1\ntype: Material\nguid: {materialGuid}\n");
+        await File.WriteAllTextAsync(Path.Combine(assets, "Shader.libeasset"), "descriptor");
+        await File.WriteAllTextAsync(Path.Combine(assets, "Shader.libeasset.meta"), $"version: 1\ntype: Shader\nguid: {shaderGuid}\n");
+
+        async Task<string[]> PlanAsync(string guid, bool server = false)
+        {
+            await File.WriteAllTextAsync(scene, $$"""
+                version: 5
+                actors:
+                  - components:
+                    - type: probe::Component
+                      properties:
+                        m_material: {"$asset": {type: Material, guid: "{{guid}}"} }
+                        m_duplicate: {"$asset": {type: Material, guid: "{{guid}}"} }
+                        m_plainText: "{{absentGuid}}"
+                """);
+            var output = Path.Combine(fixture.Root, "Output");
+            var content = new GameContent(Path.Combine(output, "GameContent"), server);
+            await content.PrepareAsync(project, Path.Combine(output, "Obj"), [], CancellationToken.None);
+            return content.PackageFiles(output, CancellationToken.None).Select(Path.GetFileName).OfType<string>().ToArray();
+        }
+
+        var files = await PlanAsync(materialGuid);
+        Assert.Single(files, name => name == "Material.libeasset");
+        Assert.Contains(shaderGuid + ".bin", files);
+        Assert.DoesNotContain("Material.libeasset", await PlanAsync(""));
+        Assert.DoesNotContain("Material.libeasset", await PlanAsync(materialGuid, server: true));
+        var missing = await Assert.ThrowsAsync<InvalidDataException>(() => PlanAsync(absentGuid));
+        Assert.Contains("Probe.libeasset", missing.Message);
+        Assert.Contains("actors[0].components[0] (probe::Component).properties.m_material", missing.Message);
+        Assert.Contains(absentGuid, missing.Message);
+        var wrongType = await Assert.ThrowsAsync<InvalidDataException>(() => PlanAsync(shaderGuid));
+        Assert.Contains("is Shader", wrongType.Message);
+
+        await File.WriteAllTextAsync(Path.Combine(settings, "BuildSettings.yaml"), $$"""
+            version: 2
+            scenes: [{{sceneGuid}}]
+            additionalAssets:
+              OtherPlayer:
+                - $asset: {type: Material, guid: {{absentGuid}}}
+              Test:
+                - $asset: {type: Material, guid: {{materialGuid}}}
+            """);
+        Assert.Contains("Material.libeasset", await PlanAsync(""));
+        var excluded = await Assert.ThrowsAsync<InvalidDataException>(() => PlanAsync("", server: true));
+        Assert.Contains("additionalAssets.Test[0]", excluded.Message);
+        Assert.Contains("excluded from Server", excluded.Message);
+
+        var buildSettings = Path.Combine(settings, "BuildSettings.yaml");
+        var profile = await File.ReadAllTextAsync(buildSettings);
+        await File.WriteAllTextAsync(buildSettings, profile.Replace(materialGuid, absentGuid, StringComparison.Ordinal));
+        var missingRoot = await Assert.ThrowsAsync<InvalidDataException>(() => PlanAsync(""));
+        Assert.Contains("additionalAssets.Test[0]", missingRoot.Message);
+        Assert.Contains(absentGuid, missingRoot.Message);
+    }
+
+    [Fact]
+    public async Task DataAssetDependenciesReportTheChainAndValidateEveryIncomingType()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.Module("Entry");
+        var project = await EvaluatedProject.LoadAsync(fixture.WriteDefinitions(), "Test", "Windows", "x64");
+        var assets = Path.Combine(fixture.Root, "Assets");
+        var settings = Path.Combine(fixture.Root, "ProjectSettings");
+        Directory.CreateDirectory(assets);
+        Directory.CreateDirectory(settings);
+        const string root = "50783abf-561d-4602-9d93-bbcf2aed38da";
+        const string leaf = "a2fca4d7-a8d3-479d-90d4-4c874699a2ed";
+        const string missing = "3200eb74-63f4-4493-b37c-62767509bf81";
+        await File.WriteAllTextAsync(Path.Combine(settings, "BuildSettings.yaml"), $$"""
+            version: 2
+            scenes: []
+            additionalAssets:
+              Test:
+                - $asset: {type: DataAsset, guid: {{root}}}
+            """);
+        async Task WriteAsset(string name, string guid, string type, string next)
+        {
+            var path = Path.Combine(assets, name + ".libeasset");
+            await File.WriteAllTextAsync(path + ".meta", $"version: 1\ntype: DataAsset\nguid: {guid}\n");
+            await File.WriteAllTextAsync(path, $$"""
+                version: 1
+                schema: probe::Settings
+                properties:
+                  nested:
+                    next: {$asset: {type: {{type}}, guid: {{next}}} }
+                    text: "{{missing}}"
+                """);
+        }
+
+        await WriteAsset("Root", root, "DataAsset", leaf);
+        await WriteAsset("Leaf", leaf, "DataAsset", root);
+        var output = Path.Combine(fixture.Root, "Output");
+        async Task<string[]> PlanAsync()
+        {
+            var content = new GameContent(Path.Combine(output, "GameContent"));
+            await content.PrepareAsync(project, Path.Combine(output, "Obj"), [], CancellationToken.None);
+            return content.PackageFiles(output, CancellationToken.None).Select(Path.GetFileName).OfType<string>().ToArray();
+        }
+        var files = await PlanAsync();
+        Assert.Single(files, name => name == "Root.libeasset");
+        Assert.Single(files, name => name == "Leaf.libeasset");
+
+        await WriteAsset("Leaf", leaf, "DataAsset", missing);
+        var absent = await Assert.ThrowsAsync<InvalidDataException>(() => PlanAsync());
+        Assert.Contains("additionalAssets.Test[0]", absent.Message);
+        Assert.Contains("Root.libeasset'.properties.nested.next", absent.Message);
+        Assert.Contains("Leaf.libeasset'.properties.nested.next", absent.Message);
+        Assert.Contains(missing, absent.Message);
+
+        await WriteAsset("Leaf", leaf, "Material", root);
+        var wrongType = await Assert.ThrowsAsync<InvalidDataException>(() => PlanAsync());
+        Assert.Contains("as Material", wrongType.Message);
+        Assert.Contains("is DataAsset", wrongType.Message);
+    }
+
+    [Fact]
     public async Task RebuildKeepsSceneOrderAndRepackagesOnlyReferencedAssets()
     {
         using var fixture = new GenerationFixture();

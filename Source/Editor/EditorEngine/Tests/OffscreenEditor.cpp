@@ -2882,6 +2882,97 @@ namespace
         Capture(engine, "small", std::span<const PlatformEvent>(), 640, 480);
     }
 
+    void VerifyMaterialReferencePickers(Engine& engine, Scene& scene)
+    {
+        const auto actor = scene.FindActorByName(ScriptText{String(u"Deferred Loader")});
+        Require(static_cast<bool>(actor), "The deferred asset fixture did not open.");
+        const auto before = SerializeScene(scene);
+        constexpr std::string_view kMaterial = "1e48834d-1e64-400e-b42e-cdfbafe9bf48";
+        constexpr std::string_view kSharedMaterial = "c0756797-af9d-4021-86cc-37dc1a9118ec";
+        Require(before.find(kMaterial) == std::string::npos, "The fixture must start with an empty reference.");
+
+        constexpr int32_t kX = kRightHandle + kHandleWidth + 36;
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, 36, 68));
+
+        const auto projectAssets = std::make_shared<AssetRegistry>(std::vector<std::filesystem::path>
+        {
+            "Assets",
+            PlatformProcess::GetExecutablePath().parent_path() / "Assets",
+        }, PlatformProcess::GetExecutablePath().parent_path() / "Shaders");
+        Require(projectAssets->Refresh().empty(), "Could not index the asset picker fixture.");
+        PropertyDrawerRegistry drawers;
+        drawers.RegisterAssembly(*EditorWorkspace::StaticType()->GetAssembly());
+        drawers.SetAssetRegistry(projectAssets);
+        PropertiesEditor schema;
+        EditHistory history;
+        SceneEdits edits(history, nullptr, nullptr);
+        ActorInspector actors;
+        actors.AddProperty(0);
+        actors.Build(schema, drawers, WeakPtr<Actor>(actor), false, edits);
+        ComponentInspector components;
+        components.Build(schema, drawers, *actor, nullptr, edits);
+        const SlateRect bounds
+        {
+            static_cast<float>(kRightHandle + kHandleWidth), 30.0f,
+            static_cast<float>(kWidth - kRightHandle - kHandleWidth), static_cast<float>(kHeight - 30),
+        };
+        const auto selectAsset = [&](std::size_t row, const String& label)
+        {
+            const auto choices = schema.GetChoices(row);
+            const auto choice = std::ranges::find(choices, label, &PropertiesEditor::Choice::Label);
+            Require(choice != choices.end(), "The asset picker did not list the requested choice.");
+            const auto menuY = static_cast<int32_t>(schema.GetRowLayout(bounds, row).Label.Y + 10);
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kX, menuY));
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kX + 12,
+                menuY + 14 + static_cast<int32_t>(choice - choices.begin()) * 22));
+        };
+        const auto configPicker = schema.GetRowCount() - 1;
+        const auto sharedPicker = configPicker - 2;
+        selectAsset(sharedPicker - 2, String(u"Deferred"));
+        const auto deferred = SerializeScene(scene);
+        Require(deferred.find(kMaterial) != std::string::npos, "The editor did not assign the deferred Material GUID.");
+
+        selectAsset(sharedPicker, String(u"Eager"));
+        const auto assigned = SerializeScene(scene);
+        Require(assigned.find(kSharedMaterial) != std::string::npos, "The editor did not assign the shared Material.");
+        ReplayEdit(engine, Key::Z);
+        Require(SerializeScene(scene) == deferred, "Undo did not clear the shared Material.");
+        ReplayEdit(engine, Key::Y);
+        Require(SerializeScene(scene) == assigned, "Redo did not restore the shared Material.");
+        selectAsset(sharedPicker, String(u"None"));
+        Require(SerializeScene(scene) == deferred, "Clearing the shared Material affected the deferred reference.");
+        ReplayEdit(engine, Key::Z);
+        Require(SerializeScene(scene) == assigned, "Undo did not restore the cleared Material.");
+        selectAsset(configPicker, String(u"DataRoot"));
+        const auto configured = SerializeScene(scene);
+        Require(configured.find("50783abf-561d-4602-9d93-bbcf2aed38da") != std::string::npos,
+            "The editor did not assign the data asset reference.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MainMenuAction(0, 3));
+
+        const auto loaded = LoadScene("Assets/DeferredScene.libeasset", *projectAssets);
+        loaded->SetAssets(projectAssets);
+        Require(SerializeScene(*loaded) == configured, "Editor Save did not preserve the asset references.");
+        String unsupported;
+        const auto play = CreatePlayScene(*loaded, unsupported, nullptr);
+        Require(play && SerializeScene(*play) == configured, "Play cloning did not preserve the asset references.");
+        std::cout << "Editor saved Material and DataAsset reference fields.\n";
+
+        const auto service = MakeShared<EditorBuildService>();
+        service->SetPackageTarget(EditorText
+        {
+            .Value = String(u"Pkg"),
+        });
+        const auto settings = MakeShared<BuildSettingsWindow>(std::filesystem::current_path(), service);
+        settings->OnOpen();
+        settings->Arrange(SlateRect
+        {
+            .Width = 600,
+            .Height = 420,
+        });
+        settings->Click(500, 20, {}, {});
+        settings->Click(170, 45, {}, "Assets/Profile.libeasset");
+    }
+
     void VerifySceneFiles(Engine& engine)
     {
         namespace fs = std::filesystem;
@@ -5442,6 +5533,11 @@ namespace
                     !restored->Floating[0].Placement.IsMaximized && !restored->Floating[0].Placement.Display &&
                     restored->Floating[0].Placement.Normal.Width == 480,
                     "The saved layout did not preserve the main and floating window placements.");
+                return 0;
+            }
+            if (probe.Mode == "asset-ref")
+            {
+                VerifyMaterialReferencePickers(engine, *scene);
                 return 0;
             }
             if (probe.Mode == "materials")

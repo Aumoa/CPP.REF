@@ -7,6 +7,7 @@
 #include <array>
 #include <chrono>
 #include <filesystem>
+#include <map>
 #include "BuildSettingsWindow.generated.h"
 
 namespace libe
@@ -63,6 +64,13 @@ namespace libe
         virtual PackageBuildStage GetBuildStage();
         LIBEFUNCTION()
         virtual void CancelPackage();
+
+        LIBEFUNCTION()
+        void SetPackageTarget(const EditorText& target);
+        const String& GetPackageTarget() const noexcept;
+
+    private:
+        String m_packageTarget;
     };
 
     LIBECLASS()
@@ -99,6 +107,7 @@ namespace libe
             Remove,
             Build,
             BuildAndRun,
+            ToggleAdditionalAssets,
             Count,
         };
 
@@ -113,8 +122,25 @@ namespace libe
             SlateRect Bounds;
         };
 
+        struct AssetEntry
+        {
+            std::string Type;
+            std::string Guid;
+            bool operator==(const AssetEntry&) const = default;
+        };
+
+        struct Settings
+        {
+            std::vector<AssetEntry> Scenes;
+            std::map<std::string, std::vector<AssetEntry>> AdditionalAssets;
+            bool operator==(const Settings&) const = default;
+        };
+
         void RebuildRows();
-        std::vector<std::string> LoadScenes() const;
+        Settings LoadSettings() const;
+        void SaveSettings(const Settings& settings) const;
+        const std::vector<AssetEntry>& GetEntries() const noexcept;
+        void UpdateListMode();
         bool CanEdit(Action action) const noexcept;
         void Apply(Action action, const std::filesystem::path& openScene, const std::filesystem::path& selectedAsset);
         void StartBuild(const PlatformApplication& owner, bool run);
@@ -125,7 +151,9 @@ namespace libe
         std::filesystem::path m_settingsPath;
         std::filesystem::path m_legacySettingsPath;
         AssetRegistry m_assets;
-        std::vector<std::string> m_scenes;
+        Settings m_settings;
+        std::string m_packageTarget;
+        bool m_showAdditionalAssets = false;
         SharedRef<ListView> m_list;
         SharedRef<TextBlock> m_status;
         SharedRef<TextBlock> m_buildTitle;

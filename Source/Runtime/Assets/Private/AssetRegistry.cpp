@@ -251,6 +251,11 @@ namespace libe
         return texture;
     }
 
+    DataAsset AssetRegistry::LoadDataAsset(std::string_view guid) const
+    {
+        return DataAsset::Load(Resolve(guid, kDataAssetType));
+    }
+
     SharedRef<Material> AssetRegistry::LoadMaterial(std::string_view guid) const
     {
         const auto path = Resolve(guid, kMaterialAssetType);

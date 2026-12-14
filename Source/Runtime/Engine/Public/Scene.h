@@ -2,6 +2,8 @@
 
 #include "NativeGameApi.h"
 #include "AnimationClip.h"
+#include "AssetRef.h"
+#include "DataAsset.h"
 #include "GameViewport.h"
 
 #include "Actor.h"
@@ -97,6 +99,7 @@ namespace libe
         SharedPtr<Actor> TraceMeshes(const Vector3f& origin, const Vector3f& ray, float& nearest);
 
         void SetAssets(std::shared_ptr<AssetRegistry> assets) noexcept;
+        std::shared_ptr<AssetRegistry> GetAssets() const noexcept;
         LIBEFUNCTION()
         SharedRef<StaticMesh> LoadMesh(const ScriptText& guid) const;
         LIBEFUNCTION()
@@ -105,6 +108,8 @@ namespace libe
         SharedRef<AnimationClip> LoadAnimationClip(const ScriptText& guid) const;
         LIBEFUNCTION()
         SharedRef<Material> LoadMaterial(const ScriptText& guid) const;
+        SharedRef<Material> LoadAsset(const AssetRef<Material>& reference) const;
+        DataAsset LoadAsset(const AssetRef<DataAsset>& reference) const;
         std::shared_ptr<const ColorTexture> LoadColorTexture(const ScriptText& guid) const;
 
         template<class Visitor>

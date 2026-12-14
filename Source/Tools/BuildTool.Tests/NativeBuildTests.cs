@@ -115,6 +115,70 @@ public sealed class NativeBuildTests
     }
 
     [Fact]
+    public void RuntimeAssetPathsStayInsideTheOwningAssetsDirectory()
+    {
+        using var fixture = new GenerationFixture();
+        var assets = Path.Combine(fixture.Root, "Assets");
+        var config = Path.Combine(assets, "Config");
+        Directory.CreateDirectory(config);
+        var settings = Path.Combine(config, "settings.txt");
+        File.WriteAllText(settings, "runtime settings");
+
+        var module = Path.Combine(fixture.Root, "Source", "Entry");
+        var resolved = NativeBuilder.ResolveRuntimeAsset(fixture.Root, module, "test.Entry", "Config/settings.txt");
+        var legacy = NativeBuilder.ResolveRuntimeAsset(fixture.Root, module, "test.Entry", "../../Assets/Config/settings.txt");
+        Assert.Equal(resolved, legacy);
+        Assert.Equal((settings, Path.Combine("Assets", "Config", "settings.txt")), resolved);
+        string[] invalidPaths =
+        [
+            settings, "C:settings.txt", "Config/../settings.txt", "Config/.. /settings.txt",
+            "../Assets/Config/settings.txt", "../../Assets/Config/../settings.txt", "../../Other/Config/settings.txt",
+        ];
+        foreach (var invalid in invalidPaths)
+        {
+            Assert.Throws<InvalidOperationException>(() => NativeBuilder.ResolveRuntimeAsset(fixture.Root, module, "test.Entry", invalid));
+        }
+
+        var nested = Path.Combine(config, "Nested.libeproj");
+        File.WriteAllText(nested, "{}");
+        var failure = Assert.Throws<InvalidOperationException>(
+            () => NativeBuilder.ResolveRuntimeAsset(fixture.Root, module, "test.Entry", "Config/settings.txt"));
+        Assert.Contains("nested project", failure.Message);
+        File.Delete(nested);
+
+        using var otherProject = new GenerationFixture();
+        var otherAssets = Path.Combine(otherProject.Root, "Assets");
+        Directory.CreateDirectory(otherAssets);
+        File.WriteAllText(Path.Combine(otherAssets, "other.txt"), "other project");
+        var link = Path.Combine(assets, "Link");
+        if (OperatingSystem.IsWindows())
+        {
+            using var junction = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe")
+            {
+                Arguments = $"/d /c mklink /j \"{link}\" \"{otherAssets}\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            })!;
+            junction.WaitForExit();
+            Assert.Equal(0, junction.ExitCode);
+        }
+        else
+        {
+            Directory.CreateSymbolicLink(link, otherAssets);
+        }
+        try
+        {
+            var linked = Assert.Throws<InvalidOperationException>(
+                () => NativeBuilder.ResolveRuntimeAsset(fixture.Root, module, "test.Entry", "Link/other.txt"));
+            Assert.Contains("crosses a link", linked.Message);
+        }
+        finally
+        {
+            Directory.Delete(link);
+        }
+    }
+
+    [Fact]
     public async Task ReleaseServerArchivesMatchingSymbolsBeforeReplacingPackage()
     {
         if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
@@ -127,7 +191,25 @@ public sealed class NativeBuildTests
         var target = fixture.Targets["Targets/Test.Target.json"];
         target["outputKind"] = "Executable";
         target["type"] = "Server";
-        var entry = fixture.Module("Entry");
+        using var engine = new GenerationFixture(shortPath: true);
+        var support = engine.Module("Support", """RuntimeAssets = ["Licenses/engine.txt"],""");
+        var nestedModule = Path.Combine(engine.Root, "Source", "Runtime", "Packages", "Common", "Support");
+        var publicHeaders = Directory.CreateDirectory(Path.Combine(nestedModule, "Public")).FullName;
+        var privateSources = Directory.CreateDirectory(Path.Combine(nestedModule, "Private")).FullName;
+        var originalModule = Path.GetDirectoryName(support)!;
+        File.Move(support, Path.Combine(nestedModule, "Support.Module.cs"));
+        File.Move(Path.Combine(originalModule, "Public", "Support.h"), Path.Combine(publicHeaders, "Support.h"));
+        File.Move(Path.Combine(originalModule, "Private", "Support.cpp"), Path.Combine(privateSources, "Support.cpp"));
+        var licenses = Directory.CreateDirectory(Path.Combine(engine.Root, "Assets", "Licenses")).FullName;
+        File.WriteAllText(Path.Combine(licenses, "engine.txt"), "engine license");
+
+        var entry = fixture.Module("Entry", """
+            RuntimeAssets = ["../../../Assets/Config/settings.txt"],
+            PrivateDependencies = ["test.Support"],
+            """);
+        var config = Path.Combine(fixture.Root, "Assets", "Config");
+        Directory.CreateDirectory(config);
+        File.WriteAllText(Path.Combine(config, "settings.txt"), "runtime settings");
         var source = Path.Combine(Path.GetDirectoryName(entry)!, "Private", "Entry.cpp");
         File.WriteAllText(source, """
             int main()
@@ -136,7 +218,8 @@ public sealed class NativeBuildTests
             }
             """);
         var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
-        var project = await EvaluatedProject.LoadAsync(fixture.WriteDefinitions(), "Test", platform, "x64");
+        var project = await EvaluatedProject.LoadAsync(fixture.WriteDefinitions(), "Test", platform, "x64",
+            enginePath: engine.WriteDefinitions());
         Task<BuildResult> Package(string? output = null) => NativeBuilder.ExecuteAsync(project,
             BuildConfiguration.Release, "package", "default", null, 2, default, TextWriter.Null, output);
         var artifacts = Path.Combine(fixture.Root, "Artifacts");
@@ -164,6 +247,8 @@ public sealed class NativeBuildTests
         var custom = Path.Combine(artifacts, "Custom output");
         Assert.Equal(0, (await Package(custom)).Linked);
         Assert.Equal(Hash(deployed), Hash(Path.Combine(custom, binary)));
+        Assert.Equal("runtime settings", File.ReadAllText(Path.Combine(custom, "test.Entry", "Assets", "Config", "settings.txt")));
+        Assert.Equal("engine license", File.ReadAllText(Path.Combine(custom, "test.Entry", "Assets", "Licenses", "engine.txt")));
         Assert.Equal(archive, Assert.Single(Directory.GetDirectories(symbols)));
 
         // A damaged archive must not silently accompany a newly published package.

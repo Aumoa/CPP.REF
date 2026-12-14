@@ -1,6 +1,7 @@
 #include "ComponentInspector.h"
 
 #include "Actor.h"
+#include "AssetRef.h"
 #include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
 #include "SceneEdits.h"
@@ -80,6 +81,23 @@ namespace libe
                     return;
                 }
                 const auto label = m_prefix + FieldLabel(name);
+                const auto drawAssetReference = [&]<class T>(std::type_identity<T>)
+                {
+                    if (type != typeid(T))
+                    {
+                        return false;
+                    }
+                    auto property = Bind(*static_cast<T*>(value));
+                    property.Label = label;
+                    m_drawers.BuildAssetReference(m_view, property);
+                    return true;
+                };
+                if (drawAssetReference(std::type_identity<AssetRef<Material>>()) ||
+                    drawAssetReference(std::type_identity<SharedPtr<Material>>()) ||
+                    drawAssetReference(std::type_identity<AssetRef<DataAsset>>()))
+                {
+                    return;
+                }
                 const auto draw = [&]<class... T>(std::type_identity<T>...)
                 {
                     return ((type == typeid(T) && Draw(label, *static_cast<T*>(value))) || ...);

@@ -5,11 +5,24 @@ using System.Text;
 
 namespace libe;
 
-internal sealed class PlayerBuildService(EditorStartup.EditorProject project) : EditorBuildService
+internal sealed class PlayerBuildService : EditorBuildService
 {
+    private readonly EditorStartup.EditorProject m_project;
     private Task<PackageBuildState>? m_build;
     private CancellationTokenSource? m_cancellation;
     private volatile PackageBuildStage m_stage;
+
+    public unsafe PlayerBuildService(EditorStartup.EditorProject project)
+    {
+        m_project = project;
+        if (project.PlayerTarget is { Length: > 0 } target)
+        {
+            fixed (char* data = target)
+            {
+                SetPackageTarget(new EditorText(data, target.Length));
+            }
+        }
+    }
 
     public override bool StartRefresh() => StartBuild(null, PackagePlatform.Desktop, false);
 
@@ -61,7 +74,7 @@ internal sealed class PlayerBuildService(EditorStartup.EditorProject project) : 
     private async Task<PackageBuildState> BuildAsync(string? destination, PackagePlatform platform, bool run,
         CancellationToken cancellationToken)
     {
-        var log = Path.Combine(project.Root, "Artifacts", "Editor", destination is null ? "Refresh.log" : "PlayerBuild.log");
+        var log = Path.Combine(m_project.Root, "Artifacts", "Editor", destination is null ? "Refresh.log" : "PlayerBuild.log");
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(log)!);
@@ -78,7 +91,7 @@ internal sealed class PlayerBuildService(EditorStartup.EditorProject project) : 
             var dotnet = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..", dotnetName));
             var build = new ProcessStartInfo(File.Exists(dotnet) ? dotnet : dotnetName)
             {
-                WorkingDirectory = project.Root,
+                WorkingDirectory = m_project.Root,
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardInput = true,
@@ -90,14 +103,14 @@ internal sealed class PlayerBuildService(EditorStartup.EditorProject project) : 
             string[] arguments;
             if (destination is null)
             {
-                if (!string.Equals(Read("GameManifest"), project.ManifestPath, StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(Read("GameManifest"), m_project.ManifestPath, StringComparison.OrdinalIgnoreCase))
                 {
                     throw new InvalidOperationException("Open the project with its own editor target to refresh game code.");
                 }
-                logWriter.WriteLine($"Refreshing {project.Name}.");
+                logWriter.WriteLine($"Refreshing {m_project.Name}.");
                 arguments =
                 [
-                    Read("BuildTool"), "build", "--project", project.ManifestPath, "--engine", engine,
+                    Read("BuildTool"), "build", "--project", m_project.ManifestPath, "--engine", engine,
                     "--target", Read("EditorTarget"), "--platform", "Windows",
                     "--configuration", Read("EditorConfiguration"), "--module", Read("NativeGameModule"),
                 ];
@@ -117,17 +130,22 @@ internal sealed class PlayerBuildService(EditorStartup.EditorProject project) : 
                     PackagePlatform.IosSimulator => "iOSSimulator",
                     _ => throw new ArgumentOutOfRangeException(nameof(platform)),
                 };
-                logWriter.WriteLine($"Packaging {project.Name} for {target} into {destination}.");
+                logWriter.WriteLine($"Packaging {m_project.Name} for {target} into {destination}.");
                 arguments =
                 [
                     "run", "--project", tool, "--no-launch-profile", "--", "package",
-                    "--project", project.ManifestPath, "--engine", engine, "--platform", target,
+                    "--project", m_project.ManifestPath, "--engine", engine, "--platform", target,
                     "--output", destination, "--editor-progress", "true",
                 ];
             }
             foreach (var argument in arguments)
             {
                 build.ArgumentList.Add(argument);
+            }
+            if (destination is not null && m_project.PlayerTarget is { Length: > 0 } playerTarget)
+            {
+                build.ArgumentList.Add("--target");
+                build.ArgumentList.Add(playerTarget);
             }
 
             cancellationToken.ThrowIfCancellationRequested();

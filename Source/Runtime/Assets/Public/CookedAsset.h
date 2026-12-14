@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AssetRegistry.h"
 #include "BinarySerializer.h"
 #include "Object.h"
 #include "String_.h"
@@ -83,10 +84,11 @@ namespace libe
             return count;
         }
 
-        void ObjectValues(Object& object)
+        void ObjectValues(Object& object, const AssetRegistry& assets)
         {
             const auto data = Payload();
             BinaryReader reader(std::span<const std::byte>(data.data(), data.size()));
+            reader.SetReadContext(&assets);
             reader << object;
             if (reader.GetRemainingBytes() != 0)
             {

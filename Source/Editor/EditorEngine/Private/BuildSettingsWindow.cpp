@@ -38,19 +38,41 @@ namespace libe
     {
     }
 
+    void EditorBuildService::SetPackageTarget(const EditorText& target)
+    {
+        m_packageTarget = target.Value;
+    }
+
+    const String& EditorBuildService::GetPackageTarget() const noexcept
+    {
+        return m_packageTarget;
+    }
+
     namespace
     {
         namespace fs = std::filesystem;
         constexpr auto kMaxSettingsBytes = 1024 * 1024;
-        constexpr auto kMaxScenes = 4096;
 
-        std::vector<std::string> ReadScenes(const fs::path& path)
+        constexpr auto kMaxEntries = 4096;
+
+        const YamlNode* FindField(const YamlNode& map, std::string_view name)
         {
-            if (!fs::exists(fs::symlink_status(path)))
+            if (map.Type == YamlKind::Mapping)
             {
-                return {};
+                for (std::size_t index = 0; index < map.Children.size(); index += 2)
+                {
+                    const auto& key = map.Children[index];
+                    if (key.Type == YamlKind::Scalar && key.Text == name)
+                    {
+                        return &map.Children[index + 1];
+                    }
+                }
             }
+            return nullptr;
+        }
 
+        YamlNode ReadSettingsDocument(const fs::path& path)
+        {
             std::ifstream file(path, std::ios::binary | std::ios::ate);
             const auto size = static_cast<std::streamoff>(file.tellg());
             if (size < 1 || size > kMaxSettingsBytes)
@@ -64,48 +86,10 @@ namespace libe
             {
                 throw std::runtime_error("Could not read build settings: " + path.string());
             }
-
-            const auto root = ParseAssetYaml(contents);
-            const auto& fields = root.Children;
-            if (root.Type != YamlKind::Mapping || fields.size() != 4)
-            {
-                throw std::runtime_error("Expected version and scenes in " + path.string());
-            }
-
-            const auto getField = [&](std::string_view name) -> const YamlNode&
-            {
-                for (std::size_t index = 0; index < fields.size(); index += 2)
-                {
-                    if (fields[index].Type == YamlKind::Scalar && fields[index].Text == name)
-                    {
-                        return fields[index + 1];
-                    }
-                }
-                throw std::runtime_error("Missing field in " + path.string() + ": " + std::string(name));
-            };
-            const auto& version = getField("version");
-            const auto& scenes = getField("scenes");
-            if (version.Type != YamlKind::Scalar || version.Text != "1" || scenes.Type != YamlKind::Sequence ||
-                scenes.Children.size() > kMaxScenes)
-            {
-                throw std::runtime_error("Expected version 1 and a bounded scene GUID sequence in " + path.string());
-            }
-
-            std::vector<std::string> result;
-            result.reserve(scenes.Children.size());
-            std::set<std::string_view> seen;
-            for (const auto& scene : scenes.Children)
-            {
-                if (scene.Type != YamlKind::Scalar || !IsAssetGuid(scene.Text) || !seen.insert(scene.Text).second)
-                {
-                    throw std::runtime_error("Expected unique scene GUIDs in " + path.string());
-                }
-                result.push_back(scene.Text);
-            }
-            return result;
+            return ParseAssetYaml(contents);
         }
 
-        void WriteScenes(const fs::path& path, const std::vector<std::string>& scenes)
+        void WriteSettingsDocument(const fs::path& path, std::string_view contents)
         {
             auto temporary = path;
             temporary += "." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";
@@ -114,19 +98,7 @@ namespace libe
                 fs::create_directories(path.parent_path());
                 std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
                 file.exceptions(std::ios::failbit | std::ios::badbit);
-                file << "version: 1\n";
-                if (scenes.empty())
-                {
-                    file << "scenes: []\n";
-                }
-                else
-                {
-                    file << "scenes:\n";
-                    for (const auto& guid : scenes)
-                    {
-                        file << "  - " << guid << '\n';
-                    }
-                }
+                file << contents;
                 file.close();
                 fs::rename(temporary, path);
             }
@@ -139,24 +111,146 @@ namespace libe
         }
     }
 
-    std::vector<std::string> BuildSettingsWindow::LoadScenes() const
+    BuildSettingsWindow::Settings BuildSettingsWindow::LoadSettings() const
     {
         const auto& path = fs::exists(fs::symlink_status(m_settingsPath)) ? m_settingsPath : m_legacySettingsPath;
-        return ReadScenes(path);
+        if (!fs::exists(fs::symlink_status(path)))
+        {
+            return {};
+        }
+
+        const auto root = ReadSettingsDocument(path);
+        const auto* version = FindField(root, "version");
+        const auto* scenes = FindField(root, "scenes");
+        const auto* profiles = FindField(root, "additionalAssets");
+        if (!version || version->Type != YamlKind::Scalar ||
+            !((version->Text == "1" && root.Children.size() == 4) ||
+                (version->Text == "2" && root.Children.size() == 6 && profiles && profiles->Type == YamlKind::Mapping)) ||
+            !scenes || scenes->Type != YamlKind::Sequence || scenes->Children.size() > kMaxEntries)
+        {
+            throw std::runtime_error("Invalid build settings in " + path.string());
+        }
+
+        Settings settings;
+        std::set<std::string_view> sceneGuids;
+        for (const auto& scene : scenes->Children)
+        {
+            if (scene.Type != YamlKind::Scalar || !IsAssetGuid(scene.Text) || !sceneGuids.insert(scene.Text).second)
+            {
+                throw std::runtime_error("Expected unique scene GUIDs in " + path.string());
+            }
+            settings.Scenes.push_back(AssetEntry
+            {
+                .Type = std::string(kSceneAssetType),
+                .Guid = scene.Text,
+            });
+        }
+
+        if (profiles)
+        {
+            for (std::size_t index = 0; index < profiles->Children.size(); index += 2)
+            {
+                const auto& name = profiles->Children[index];
+                const auto& list = profiles->Children[index + 1];
+                if (name.Type != YamlKind::Scalar || name.Text.empty() || list.Type != YamlKind::Sequence ||
+                    list.Children.size() > kMaxEntries || settings.AdditionalAssets.contains(name.Text))
+                {
+                    throw std::runtime_error("Invalid additional asset profile in " + path.string());
+                }
+
+                auto& entries = settings.AdditionalAssets[name.Text];
+                std::set<std::string_view> seen;
+                for (const auto& record : list.Children)
+                {
+                    const auto* asset = FindField(record, "$asset");
+                    const auto* type = asset ? FindField(*asset, "type") : nullptr;
+                    const auto* guid = asset ? FindField(*asset, "guid") : nullptr;
+                    if (!asset || record.Children.size() != 2 || asset->Children.size() != 4 ||
+                        !type || type->Type != YamlKind::Scalar || type->Text.empty() || type->Text == kSceneAssetType ||
+                        !guid || guid->Type != YamlKind::Scalar || !IsAssetGuid(guid->Text) ||
+                        !seen.insert(guid->Text).second)
+                    {
+                        throw std::runtime_error("Invalid additional asset reference in " + path.string() + " for " + name.Text);
+                    }
+                    entries.emplace_back(type->Text, guid->Text);
+                }
+            }
+        }
+        return settings;
+    }
+
+    void BuildSettingsWindow::SaveSettings(const Settings& settings) const
+    {
+        std::string contents = settings.AdditionalAssets.empty() ? "version: 1\n" : "version: 2\n";
+        contents += settings.Scenes.empty() ? "scenes: []\n" : "scenes:\n";
+        for (const auto& scene : settings.Scenes)
+        {
+            contents += "  - " + scene.Guid + '\n';
+        }
+        if (!settings.AdditionalAssets.empty())
+        {
+            const auto quote = [](const std::string& value)
+            {
+                return WriteAssetYaml(YamlNode
+                {
+                    .Type = YamlKind::Scalar,
+                    .Text = value,
+                    .Children = {},
+                });
+            };
+            contents += "additionalAssets:\n";
+            for (const auto& [name, entries] : settings.AdditionalAssets)
+            {
+                contents += "  " + quote(name) + (entries.empty() ? ": []\n" : ":\n");
+                for (const auto& entry : entries)
+                {
+                    contents += "    - $asset:\n";
+                    contents += "        type: " + quote(entry.Type) + '\n';
+                    contents += "        guid: " + entry.Guid + '\n';
+                }
+            }
+        }
+        if (contents.size() > kMaxSettingsBytes)
+        {
+            throw std::runtime_error("Build settings exceed the size limit.");
+        }
+        WriteSettingsDocument(m_settingsPath, contents);
+    }
+
+    const std::vector<BuildSettingsWindow::AssetEntry>& BuildSettingsWindow::GetEntries() const noexcept
+    {
+        if (!m_showAdditionalAssets)
+        {
+            return m_settings.Scenes;
+        }
+        static const std::vector<AssetEntry> kEmpty;
+        const auto entries = m_settings.AdditionalAssets.find(m_packageTarget);
+        return entries != m_settings.AdditionalAssets.end() ? entries->second : kEmpty;
+    }
+
+    void BuildSettingsWindow::UpdateListMode()
+    {
+        m_labels[static_cast<std::size_t>(Action::ToggleAdditionalAssets)]->SetText(
+            m_showAdditionalAssets ? String(u"Scenes in Build") : String(u"Additional Assets"));
+        m_labels[static_cast<std::size_t>(Action::AddSelectedScene)]->SetText(
+            m_showAdditionalAssets ? String(u"Add Selected Asset") : String(u"Add Selected Scene"));
+        m_status->SetText(m_showAdditionalAssets
+            ? String::Format(u"Additional Assets for {}", std::filesystem::path(m_packageTarget).u16string())
+            : String(u"Scenes in Build"));
     }
 
     void BuildSettingsWindow::OnOpen()
     {
         InvalidatePaint();
         m_canEdit = false;
-        m_scenes.clear();
+        m_settings = {};
         m_list->SetSelectedRow(std::nullopt);
         m_list->ScrollToStart();
         try
         {
-            m_scenes = LoadScenes();
+            m_settings = LoadSettings();
             RefreshScenePaths();
-            m_status->SetText(String(u"Scenes in Build"));
+            UpdateListMode();
             m_canEdit = true;
         }
         catch (const std::exception& error)
@@ -171,7 +265,7 @@ namespace libe
     {
         InvalidatePaint();
         const auto selected = m_list->GetSelectedRow();
-        if (!m_scenes.empty())
+        if (!GetEntries().empty())
         {
             (void)m_assets.Refresh();
         }
@@ -196,7 +290,7 @@ namespace libe
                     m_selectedPlatform = index;
                     if (m_canEdit)
                     {
-                        m_status->SetText(String(u"Scenes in Build"));
+                        UpdateListMode();
                     }
                 }
                 return;
@@ -224,7 +318,7 @@ namespace libe
         if (const auto row = m_list->HitTest(x, y); row && !IsBuilding())
         {
             m_list->SetSelectedRow(row);
-            m_status->SetText(String(u"Scenes in Build"));
+            UpdateListMode();
         }
     }
 
@@ -253,13 +347,17 @@ namespace libe
             const auto& choice = m_platforms[m_selectedPlatform];
             return choice.CanBuild && (action == Action::Build || choice.Platform == PackagePlatform::Desktop);
         }
+        if (action == Action::ToggleAdditionalAssets)
+        {
+            return !m_packageTarget.empty();
+        }
         if (action == Action::AddOpenScene || action == Action::AddSelectedScene)
         {
-            return m_scenes.size() < kMaxScenes;
+            return (action != Action::AddOpenScene || !m_showAdditionalAssets) && GetEntries().size() < kMaxEntries;
         }
         const auto row = m_list->GetSelectedRow();
         return row && (action != Action::MoveUp || *row > 0) &&
-            (action != Action::MoveDown || *row + 1 < m_scenes.size());
+            (action != Action::MoveDown || *row + 1 < GetEntries().size());
     }
 
     void BuildSettingsWindow::StartBuild(const PlatformApplication& owner, bool run)
@@ -387,7 +485,18 @@ namespace libe
 
         try
         {
-            auto next = m_scenes;
+            if (action == Action::ToggleAdditionalAssets)
+            {
+                m_showAdditionalAssets = !m_showAdditionalAssets;
+                m_list->SetSelectedRow(std::nullopt);
+                m_list->ScrollToStart();
+                RefreshScenePaths();
+                UpdateListMode();
+                return;
+            }
+
+            auto nextSettings = m_settings;
+            auto& next = m_showAdditionalAssets ? nextSettings.AdditionalAssets[m_packageTarget] : nextSettings.Scenes;
             auto row = m_list->GetSelectedRow();
             if (action == Action::AddOpenScene || action == Action::AddSelectedScene)
             {
@@ -395,36 +504,39 @@ namespace libe
                 if (candidate.empty() || candidate.extension() != ".libeasset")
                 {
                     m_status->SetText(action == Action::AddOpenScene ? String(u"Save the open scene first.") :
-                        String(u"Select a scene in the Project panel."));
+                        m_showAdditionalAssets ? String(u"Select an asset in the Project panel.") :
+                            String(u"Select a scene in the Project panel."));
                     return;
                 }
                 const auto path = fs::canonical(candidate);
                 const auto relative = path.lexically_relative(fs::canonical(m_assetRoot));
                 if (relative.empty() || relative.is_absolute() || *relative.begin() == "..")
                 {
-                    m_status->SetText(String(u"Choose a scene in the project's Assets folder."));
+                    m_status->SetText(String(u"Choose an asset in the project's Assets folder."));
                     return;
                 }
 
                 const auto metadata = LoadAssetMetadata(path);
                 (void)m_assets.Refresh();
-                if (metadata.Type != kSceneAssetType || m_assets.FindPath(metadata.Guid) != path)
+                const bool isScene = metadata.Type == kSceneAssetType;
+                if (isScene == m_showAdditionalAssets || m_assets.FindPath(metadata.Guid) != path)
                 {
-                    m_status->SetText(String(u"Choose a project scene with a unique asset GUID."));
+                    m_status->SetText(m_showAdditionalAssets ? String(u"Choose a registered project asset other than a scene.") :
+                        String(u"Choose a project scene with a unique asset GUID."));
                     return;
                 }
 
-                const auto existing = std::ranges::find(next, metadata.Guid);
+                const auto existing = std::ranges::find(next, metadata.Guid, &AssetEntry::Guid);
                 if (existing != next.end())
                 {
                     row = static_cast<std::size_t>(existing - next.begin());
                     m_list->SetSelectedRow(row);
                     m_list->RevealRow(*row);
-                    m_status->SetText(String(u"This scene is already in the build."));
+                    m_status->SetText(String(u"This asset is already in the list."));
                     return;
                 }
                 row = next.size();
-                next.push_back(metadata.Guid);
+                next.emplace_back(metadata.Type, metadata.Guid);
             }
             else if (action == Action::Remove)
             {
@@ -438,14 +550,18 @@ namespace libe
                 row = destination;
             }
 
-            if (LoadScenes() != m_scenes)
+            if (LoadSettings() != m_settings)
             {
                 OnOpen();
                 m_status->SetText(String(u"Build settings changed on disk. Review the list and try again."));
                 return;
             }
-            WriteScenes(m_settingsPath, next);
-            m_scenes = std::move(next);
+            if (m_showAdditionalAssets && next.empty())
+            {
+                nextSettings.AdditionalAssets.erase(m_packageTarget);
+            }
+            SaveSettings(nextSettings);
+            m_settings = std::move(nextSettings);
             RebuildRows();
             m_list->SetSelectedRow(row);
             if (row)

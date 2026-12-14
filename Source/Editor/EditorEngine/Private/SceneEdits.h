@@ -3,9 +3,11 @@
 #include "Actor.h"
 #include "PropertiesEditor.h"
 #include "WeakPtr.h"
+#include <memory>
 
 namespace libe
 {
+    class AssetRegistry;
     class EditHistory;
     class ScriptActorFactory;
     class ScriptComponentInspectorBridge;
@@ -23,6 +25,10 @@ namespace libe
         SceneEdits(const SceneEdits&) = delete;
         SceneEdits& operator=(const SceneEdits&) = delete;
 
+        void SetAssets(const std::shared_ptr<AssetRegistry>& assets) noexcept
+        {
+            m_assets = assets;
+        }
         void RecordTransform(const WeakPtr<Actor>& target, const Transformf& before, const Transformf& after);
         void TrackObjectEdits(PropertiesEditor& view, std::size_t firstRow, const SharedRef<Object>& target);
         void AddActor(Scene& scene, const SharedRef<Actor>& actor);
@@ -55,6 +61,7 @@ namespace libe
         void RecordComponentPresence(Actor& actor, ComponentState state, std::size_t position, bool isAddition);
 
         EditHistory& m_history;
+        std::weak_ptr<AssetRegistry> m_assets;
         std::vector<WeakPtr<Object>> m_targets;
         std::size_t m_parentRevision = 0;
         ScriptActorFactory* m_factory;

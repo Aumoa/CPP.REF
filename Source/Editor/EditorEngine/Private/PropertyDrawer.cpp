@@ -1,10 +1,112 @@
 #include "PropertyDrawer.h"
+#include "AssetRegistry.h"
+#include "PlatformProcess.h"
 #include "PropertiesEditor.h"
 #include "Type.h"
 #include <stdexcept>
 
 namespace libe
 {
+    void PropertyDrawerRegistry::SetAssetRegistry(const std::shared_ptr<AssetRegistry>& assets)
+    {
+        m_assets = assets;
+    }
+
+    void PropertyDrawerRegistry::BuildAssetReference(PropertiesEditor& view,
+        const TypedPropertyHandle<SharedPtr<Material>>& property) const
+    {
+        BuildAssetPicker(view, property.Label, kMaterialAssetType, [property]
+        {
+            const auto value = property.Read();
+            return value && *value ? std::string((*value)->GetGuid()) : std::string();
+        }, [property, assets = m_assets](std::string_view guid)
+        {
+            if (guid.empty())
+            {
+                property.Write(nullptr);
+                return;
+            }
+            if (const auto registry = assets.lock())
+            {
+                try
+                {
+                    property.Write(registry->LoadMaterial(guid));
+                }
+                catch (const std::exception& error)
+                {
+                    PlatformProcess::WriteError(error.what());
+                }
+            }
+        });
+    }
+
+    void PropertyDrawerRegistry::BuildAssetPicker(PropertiesEditor& view, const String& label,
+        std::string_view assetType, std::function<std::string()> readGuid,
+        std::function<void(std::string_view)> assign) const
+    {
+        const auto read = [readGuid = std::move(readGuid), assets = m_assets]
+        {
+            const auto guid = readGuid();
+            if (guid.empty())
+            {
+                return String(u"None");
+            }
+            if (const auto registry = assets.lock())
+            {
+                if (const auto path = registry->FindPath(guid))
+                {
+                    return String(path->stem().u16string());
+                }
+            }
+            return String(u"Missing: ") + String(std::u16string(guid.begin(), guid.end()));
+        };
+        view.AddText(label,
+        {
+            .Read = read,
+            .Write = {},
+        });
+        view.Observe([read, previous = read()]() mutable
+        {
+            const auto current = read();
+            return std::exchange(previous, current) != current;
+        });
+        view.AddMenu(String(u"Choose ") + label, [assetType, assign = std::move(assign), assets = m_assets]
+        {
+            std::vector<PropertiesEditor::Choice> choices;
+            choices.push_back(PropertiesEditor::Choice
+            {
+                .Label = String(u"None"),
+                .Select = [assign]
+                {
+                    assign({});
+                },
+            });
+            if (const auto registry = assets.lock())
+            {
+                try
+                {
+                    for (const auto& guid : registry->FindAssets(assetType))
+                    {
+                        const auto path = registry->FindPath(guid);
+                        choices.push_back(PropertiesEditor::Choice
+                        {
+                            .Label = String(path->stem().u16string()),
+                            .Select = [assign, guid]
+                            {
+                                assign(guid);
+                            },
+                        });
+                    }
+                }
+                catch (const std::exception& error)
+                {
+                    PlatformProcess::WriteError(error.what());
+                }
+            }
+            return choices;
+        });
+    }
+
     void PropertyDrawerRegistry::RegisterAssembly(const Assembly& assembly)
     {
         const auto* base = PropertyDrawer::StaticType();

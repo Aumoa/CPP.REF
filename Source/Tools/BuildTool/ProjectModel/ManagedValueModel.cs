@@ -13,7 +13,7 @@ internal sealed class ManagedValueModel(EvaluatedProject project, EvaluatedConfi
     private readonly Dictionary<string, ManagedStructDefinition> m_completed = new(StringComparer.Ordinal);
     private readonly HashSet<string> m_active = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (ManagedProjectModel Pair, ReflectedType Type)> m_types = pairs
-        .SelectMany(pair => pair.Module.ReflectedTypes.Where(type => type.IsValueType).Select(type => (Pair: pair, Type: type)))
+        .SelectMany(pair => pair.Module.ReflectedTypes.Where(type => type.IsValueType && !type.IsNativeOnly).Select(type => (Pair: pair, Type: type)))
         .ToDictionary(item => Key(item.Type.QualifiedName), StringComparer.Ordinal);
     private readonly Dictionary<string, (ManagedProjectModel Pair, BindingTypeMapping Mapping)> m_manual = pairs
         .SelectMany(pair => pair.Module.Definition.BindingMappings.Select(mapping => (Pair: pair, Mapping: mapping)))
@@ -43,7 +43,7 @@ internal sealed class ManagedValueModel(EvaluatedProject project, EvaluatedConfi
     }
 
     public IEnumerable<ManagedStructDefinition> For(ManagedProjectModel pair) => pair.Module.ReflectedTypes
-        .Where(type => type.IsValueType && !m_manual.ContainsKey(Key(type.QualifiedName)))
+        .Where(type => type.IsValueType && !type.IsNativeOnly && !m_manual.ContainsKey(Key(type.QualifiedName)))
         .Select(type => Resolve(type.QualifiedName));
 
     public IEnumerable<ManagedEnumDefinition> EnumsFor(ManagedProjectModel pair) => pair.Module.ReflectedTypes

@@ -1,4 +1,5 @@
 #include "SceneEdits.h"
+#include "AssetRegistry.h"
 #include "EditHistory.h"
 #include "BinarySerializer.h"
 #include "Scene.h"
@@ -195,6 +196,8 @@ namespace libe
             m_inspector->RestoreState(object, state.Managed);
         }
         BinaryReader archive(std::span<const std::byte>(state.Native));
+        const auto assets = m_assets.lock();
+        archive.SetReadContext(assets.get());
         object.Serialize(archive);
     }
 

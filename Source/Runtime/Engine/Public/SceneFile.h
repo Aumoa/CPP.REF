@@ -22,7 +22,7 @@ namespace libe
     bool IsSceneActorType(const Type& type);
     const Type& FindSceneActorType(const String& module, const String& name, const Assembly* gameAssembly);
     SharedRef<Actor> CreateSceneActor(const Type& type);
-    void RestoreSceneActor(Actor& actor, const Actor& source);
+    void RestoreSceneActor(Actor& actor, const Actor& source, const AssetRegistry* assets = nullptr);
 
     namespace detail
     {

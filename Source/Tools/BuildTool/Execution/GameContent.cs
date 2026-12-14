@@ -23,6 +23,8 @@ internal sealed class GameContent(string directory, bool server = false)
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly HashSet<string> m_runtimeAssetGuids = new(StringComparer.Ordinal);
     private string[] m_scenes = [];
+    private (string Type, string Guid)[] m_additionalAssets = [];
+    private string m_additionalAssetOrigin = "";
     private bool m_isMobile;
 
     private static string SceneSettings(EvaluatedProject project)
@@ -36,7 +38,11 @@ internal sealed class GameContent(string directory, bool server = false)
     {
         m_isMobile = project.IsMobile;
         var settings = SceneSettings(project);
-        m_scenes = File.Exists(settings) ? ReadSceneList(settings) : [];
+        if (File.Exists(settings))
+        {
+            (m_scenes, m_additionalAssets) = ReadBuildSettings(settings, project.Target.Name);
+            m_additionalAssetOrigin = $"'{settings}':additionalAssets.{project.Target.Name}";
+        }
         var selected = m_scenes.ToHashSet();
         var missing = m_scenes.ToHashSet();
 
@@ -135,23 +141,60 @@ internal sealed class GameContent(string directory, bool server = false)
     public IEnumerable<string> PackageFiles(string executableDirectory, CancellationToken cancellationToken)
     {
         var included = new HashSet<string>(StringComparer.Ordinal);
+        var pending = new Queue<(Asset Asset, string Guid, string Origin)>();
         var files = new List<string>
         {
             Path.Combine(directory, "Scenes.txt"),
         };
 
+        void IncludeProperties(YamlNode? node, string origin, int depth = 0)
+        {
+            if (node is not YamlMappingNode mapping)
+            {
+                return;
+            }
+            if (depth >= 32 || !mapping.Anchor.IsEmpty || !mapping.Tag.IsEmpty)
+            {
+                throw new InvalidDataException($"Unsupported asset property nesting, anchor or tag at {origin}.");
+            }
+            if (ReadField(mapping, AssetReferenceDocument.Key) is not null)
+            {
+                var (type, guid) = AssetReferenceDocument.Read(mapping, origin);
+                if (guid.Length != 0 && !(server && type is ("Shader" or "Material" or "ColorTexture")))
+                {
+                    Include(guid, type, origin);
+                }
+                return;
+            }
+            foreach (var (key, value) in mapping.Children)
+            {
+                IncludeProperties(value, $"{origin}.{(key as YamlScalarNode)?.Value}", depth + 1);
+            }
+        }
+
         void Include(string guid, string type, string referencedBy)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!m_assets.TryGetValue(guid, out var asset) || asset.Type != type)
+            if (!m_assets.TryGetValue(guid, out var asset))
             {
-                throw new InvalidDataException($"'{referencedBy}' references missing {type} asset '{guid}'.");
+                throw new InvalidDataException($"{referencedBy} references missing {type} asset '{guid}'.");
+            }
+            if (asset.Type != type)
+            {
+                throw new InvalidDataException($"{referencedBy} references '{guid}' as {type}, but '{asset.Source}' is {asset.Type}.");
             }
             if (!included.Add(guid))
             {
                 return;
             }
 
+            pending.Enqueue((asset, guid, referencedBy));
+        }
+
+        void IncludeDependencies(Asset asset, string guid, string referencedBy)
+        {
+            var type = asset.Type;
+            var origin = $"{referencedBy} -> '{asset.Source}'";
             files.Add(asset.Output);
             files.Add(asset.Output + ".meta");
             if (type == "Shader")
@@ -161,28 +204,45 @@ internal sealed class GameContent(string directory, bool server = false)
             else if (type == "Material")
             {
                 var material = ReadMapping(asset.Source, 64 * 1024);
-                Include(ReadScalar(material, "shader") ?? "", "Shader", asset.Source);
+                Include(ReadScalar(material, "shader") ?? "", "Shader", origin);
                 if (ReadField(material, "baseColorTexture") is not null)
                 {
-                    Include(ReadScalar(material, "baseColorTexture") ?? "", "ColorTexture", asset.Source);
+                    Include(ReadScalar(material, "baseColorTexture") ?? "", "ColorTexture", origin);
                 }
             }
             else if (type is "SkeletalMesh" or "AnimationClip")
             {
-                Include(ReadSkeletonReference(asset), "Skeleton", asset.Source);
+                Include(ReadSkeletonReference(asset), "Skeleton", origin);
+            }
+            else if (type == "DataAsset")
+            {
+                var document = ReadMapping(asset.Source, 1024 * 1024);
+                if (document.Children.Count != 3 || ReadScalar(document, "version") != "1" ||
+                    string.IsNullOrEmpty(ReadScalar(document, "schema")) ||
+                    ReadField(document, "properties") is not YamlMappingNode properties)
+                {
+                    throw new InvalidDataException($"Expected a version 1 DataAsset with schema and properties at {origin}.");
+                }
+                IncludeProperties(properties, origin + ".properties");
             }
             else if (type == "Scene")
             {
                 var scene = ReadMapping(asset.Source, 32 * 1024 * 1024);
+                var actorIndex = 0;
                 foreach (var actor in ReadSequence(scene, "actors", asset.Source))
                 {
+                    var actorOrigin = $"{origin}:actors[{actorIndex++}]";
+                    IncludeProperties(ReadField(actor, "properties"), actorOrigin + ".properties");
                     if (m_isMobile && ReadField(actor, "script") is not null)
                     {
                         throw new InvalidDataException($"Mobile players cannot load Script Actors in '{asset.Source}'.");
                     }
+                    var componentIndex = 0;
                     foreach (var component in ReadSequence(actor, "components", asset.Source))
                     {
                         var componentType = ReadScalar(component, "type");
+                        var componentOrigin = $"{actorOrigin}.components[{componentIndex++}] ({componentType})";
+                        IncludeProperties(ReadField(component, "properties"), componentOrigin + ".properties");
                         if (componentType is not ("StaticMesh" or "SkeletalMesh"))
                         {
                             continue;
@@ -193,16 +253,16 @@ internal sealed class GameContent(string directory, bool server = false)
                         }
                         if (ReadScalar(settings, "mesh") is not "null")
                         {
-                            Include(ReadScalar(settings, "mesh") ?? "", componentType, asset.Source);
+                            Include(ReadScalar(settings, "mesh") ?? "", componentType, componentOrigin);
                         }
                         if (!server && ReadField(settings, "material") is not null && ReadScalar(settings, "material") is not "null")
                         {
-                            Include(ReadScalar(settings, "material") ?? "", "Material", asset.Source);
+                            Include(ReadScalar(settings, "material") ?? "", "Material", componentOrigin);
                         }
                         if (componentType == "SkeletalMesh" && ReadField(settings, "clip") is not null &&
                             ReadScalar(settings, "clip") is not "null")
                         {
-                            Include(ReadScalar(settings, "clip") ?? "", "AnimationClip", asset.Source);
+                            Include(ReadScalar(settings, "clip") ?? "", "AnimationClip", componentOrigin);
                         }
                     }
                 }
@@ -213,10 +273,25 @@ internal sealed class GameContent(string directory, bool server = false)
         {
             Include(guid, "Scene", "Build Settings");
         }
+        for (var index = 0; index < m_additionalAssets.Length; ++index)
+        {
+            var (type, guid) = m_additionalAssets[index];
+            var origin = $"{m_additionalAssetOrigin}[{index}]";
+            if (server && type is ("Shader" or "Material" or "ColorTexture"))
+            {
+                throw new InvalidDataException($"{origin} selects {type} asset '{guid}', which is excluded from Server packages.");
+            }
+            Include(guid, type, origin);
+        }
         foreach (var guid in m_runtimeAssetGuids.Order(StringComparer.Ordinal))
         {
             var asset = m_assets[guid];
-            Include(guid, asset.Type, asset.Source);
+            Include(guid, asset.Type, "RuntimeAssets");
+        }
+        while (pending.TryDequeue(out var item))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            IncludeDependencies(item.Asset, item.Guid, item.Origin);
         }
         return files;
     }
@@ -273,21 +348,53 @@ internal sealed class GameContent(string directory, bool server = false)
         }
     }
 
-    private static string[] ReadSceneList(string path)
+    private static (string[] Scenes, (string Type, string Guid)[] AdditionalAssets) ReadBuildSettings(string path, string target)
     {
         var settings = ReadMapping(path, 1024 * 1024);
-        if (settings.Children.Count != 2 || ReadScalar(settings, "version") != "1" ||
-            !settings.Children.TryGetValue(new YamlScalarNode("scenes"), out var value) ||
-            value is not YamlSequenceNode sequence || sequence.Children.Count > 4096)
+        var version = ReadScalar(settings, "version");
+        var profiles = ReadField(settings, "additionalAssets");
+        if (!(version == "1" && settings.Children.Count == 2 ||
+            version == "2" && settings.Children.Count == 3 && profiles is YamlMappingNode) ||
+            ReadField(settings, "scenes") is not YamlSequenceNode sequence || sequence.Children.Count > 4096)
         {
-            throw new InvalidDataException($"Expected version 1 and a bounded scene list in '{path}'.");
+            throw new InvalidDataException($"Expected version 1 or 2 and a bounded scene list in '{path}'.");
         }
         var scenes = sequence.Children.Select(node => (node as YamlScalarNode)?.Value ?? "").ToArray();
         if (scenes.Any(guid => !IsGuid(guid)) || scenes.Distinct(StringComparer.Ordinal).Count() != scenes.Length)
         {
             throw new InvalidDataException($"Expected unique scene GUIDs in '{path}'.");
         }
-        return scenes;
+        (string Type, string Guid)[] selected = [];
+        if (profiles is YamlMappingNode mapping)
+        {
+            foreach (var (key, value) in mapping.Children)
+            {
+                if (key is not YamlScalarNode { Value: { Length: > 0 } name } ||
+                    value is not YamlSequenceNode list || list.Children.Count > 4096)
+                {
+                    throw new InvalidDataException($"Expected a bounded asset list for each target in '{path}':additionalAssets.");
+                }
+
+                var refs = new List<(string Type, string Guid)>(list.Children.Count);
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var node in list.Children)
+                {
+                    var origin = $"'{path}':additionalAssets.{name}[{refs.Count}]";
+                    var reference = AssetReferenceDocument.Read(node, origin);
+                    if (reference.Type == "Scene" || reference.Guid.Length == 0 || !seen.Add(reference.Guid))
+                    {
+                        throw new InvalidDataException($"Expected a unique, nonempty, non-scene asset reference at {origin}.");
+                    }
+                    refs.Add(reference);
+                }
+
+                if (name == target)
+                {
+                    selected = refs.ToArray();
+                }
+            }
+        }
+        return (scenes, selected);
     }
 
     private static YamlMappingNode ReadMapping(string path, long maxBytes)

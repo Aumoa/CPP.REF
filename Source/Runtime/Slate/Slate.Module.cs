@@ -13,7 +13,7 @@ public sealed class Slate : ModuleRules
         Role = ModuleRole.Runtime,
         GenerateReflection = true,
         PrivateDependencies = ["ThirdParty.NotoSans", "libe.Platform"],
-        RuntimeAssets = ["../../../Assets/Licenses/NotoSans.OFL.txt"],
+        RuntimeAssets = ["Licenses/NotoSans.OFL.txt"],
         PublicDependencies = ["libe.SlateCore", "libe.Core"],
     };
 }
