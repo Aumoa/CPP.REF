@@ -15,9 +15,8 @@
 
 ## Commit Messages
 
-- Use `<type>[(scope)]: <summary>` with a concise English imperative summary and an optional scope when it adds clarity.
-- Use the full Kaneo-assigned key after the type and optional scope, as in `fix(rhi): LIB-123 Handle resize after device recovery`. When a commit addresses several issues, write each full key, as in `LIB-123, LIB-124`. List only issues addressed by that commit.
-- Choose the type by purpose: `feat` for new functionality, `fix` for bug fixes, `refactor` for restructuring without behavior changes, `docs` for documentation, `test` for tests, `build` for build configuration and dependencies, `ci` for CI, and `chore` for other maintenance.
+- Use `#LIB-123: Handle resize after device recovery` with the Kaneo-assigned issue number and a concise English imperative summary.
+- When a commit addresses several issues, write the LIB prefix once and separate the numbers with commas and no spaces, as in `#LIB-123,124: Handle resize and device recovery`. Include only issues addressed by the commit.
 
 ## Domain-Specific Instructions
 
