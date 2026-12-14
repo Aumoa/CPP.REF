@@ -9,6 +9,7 @@
 
 - Track engine work in the Kaneo `libegames` workspace, in the `libeEngine` project (`LIB`). Search for an existing issue before starting work and create one if needed. Record scope, acceptance criteria, status, decisions, verification, and the resulting commits in the issue.
 - Give new issues descriptive titles. Kaneo assigns each issue its key. Use that key verbatim in references and handoffs.
+- Assign new issues to the current Kaneo MCP user by default. Resolve the account with `whoami` and pass its ID as `userId` to `create_task`. Follow explicit requests for a different assignee or an unassigned issue.
 - Use To Do, In Progress, In Review, and Done. Mark blocked issues with the `Blocked` label, record what will unblock them, and add a Blocks relation when the prerequisite has its own issue. Remove the label when the issue can resume.
 - Use parent tasks and subtasks for work with a shared deliverable. Apply the `Epic` label to a parent when the work spans several independently deliverable tasks. Use a sprint label such as `Sprint 2026-12-14` only for work selected for that iteration.
 - For requests from downstream projects, record the use case, proposed public API, constraints, and acceptance criteria in the engine issue. Link any downstream integration issue and record the supported API, validation, commit or version, and adoption notes for the requester. Track downstream implementation in its owning project.
