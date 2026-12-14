@@ -352,7 +352,7 @@ internal static class NativeBuilder
             {
                 foreach (var asset in module.Definition.RuntimeAssets)
                 {
-                    var (source, relative) = ResolveRuntimeAsset(module.ProjectRoot, module.Id, asset);
+                    var (source, relative) = ResolveRuntimeAsset(module.ProjectRoot, module.Directory, module.Id, asset);
                     var descriptor = source.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) ? source[..^5] : source;
                     if (!inactiveDescriptors.Contains(descriptor))
                     {
@@ -599,11 +599,23 @@ internal static class NativeBuilder
         return new(compiled, archived, linked, managedCompiled);
     }
 
-    // A module-only link sees the current headers but uses a previously linked host.
-    // Fingerprint the two sides' compile settings and all host headers, including generated reflection.
-    internal static (string Source, string Relative) ResolveRuntimeAsset(string projectRoot, string moduleId, string asset)
+    internal static (string Source, string Relative) ResolveRuntimeAsset(
+        string projectRoot, string moduleDirectory, string moduleId, string asset)
     {
-        var parts = asset.Split('/', '\\');
+        var assetsRoot = Path.Combine(projectRoot, "Assets");
+        var relativePath = asset.Replace('\\', '/');
+        if (relativePath.StartsWith("../", StringComparison.Ordinal))
+        {
+            // Older rules use a path from the module to the same owning Assets directory.
+            var legacyPrefix = Path.GetRelativePath(moduleDirectory, assetsRoot).Replace('\\', '/') + "/";
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (relativePath.StartsWith(legacyPrefix, comparison))
+            {
+                relativePath = relativePath[legacyPrefix.Length..];
+            }
+        }
+
+        var parts = relativePath.Split('/');
         if (parts.Any(part => part.Length == 0 || part.EndsWith('.') || part.EndsWith(' ') ||
             part.Any(character => char.IsControl(character) || "<>:\"|?*".Contains(character))))
         {
@@ -613,7 +625,7 @@ internal static class NativeBuilder
         }
 
         var relative = Path.Combine("Assets", Path.Combine(parts));
-        var source = Path.Combine(projectRoot, "Assets");
+        var source = assetsRoot;
         for (var index = 0; index <= parts.Length; ++index)
         {
             if (index > 0)
@@ -639,6 +651,8 @@ internal static class NativeBuilder
         return (source, relative);
     }
 
+    // A module-only link sees the current headers but uses a previously linked host.
+    // Fingerprint the two sides' compile settings and all host headers, including generated reflection.
     private static async Task<string> HostContractAsync(EvaluatedConfiguration configuration, string toolchain,
         string objectRoot, CancellationToken cancellationToken)
     {

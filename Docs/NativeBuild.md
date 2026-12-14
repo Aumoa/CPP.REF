@@ -74,9 +74,10 @@ An empty scene list still allows `Configure` to populate a fresh scene.
 
 Declare module runtime files relative to the owning project's `Assets/` directory.
 For example, `RuntimeAssets = ["Config/settings.txt"]` copies a loose file to
-`Assets/Config/settings.txt` beside the desktop executable. Convert existing
-module-relative entries by dropping the entire prefix through `Assets/`.
-Absolute paths, parent components, filesystem links and nested projects are rejected.
+`Assets/Config/settings.txt` beside the desktop executable. Existing module-relative
+entries still work when their prefix points directly to the owning `Assets/`.
+New rules use Assets-relative paths. The file path inside `Assets/` must have no
+parent components, filesystem links or nested projects.
 
 Mobile Engine games can declare additional registered assets under `RuntimeAssets`.
 Loose runtime files, managed startup and Script Actors are unsupported. MobileSmokeApp

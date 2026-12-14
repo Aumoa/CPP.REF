@@ -124,17 +124,25 @@ public sealed class NativeBuildTests
         var settings = Path.Combine(config, "settings.txt");
         File.WriteAllText(settings, "runtime settings");
 
-        var resolved = NativeBuilder.ResolveRuntimeAsset(fixture.Root, "test.Entry", "Config/settings.txt");
+        var module = Path.Combine(fixture.Root, "Source", "Entry");
+        var resolved = NativeBuilder.ResolveRuntimeAsset(fixture.Root, module, "test.Entry", "Config/settings.txt");
+        var legacy = NativeBuilder.ResolveRuntimeAsset(fixture.Root, module, "test.Entry", "../../Assets/Config/settings.txt");
+        Assert.Equal(resolved, legacy);
         Assert.Equal((settings, Path.Combine("Assets", "Config", "settings.txt")), resolved);
-        foreach (var invalid in new[] { settings, "C:settings.txt", "Config/../settings.txt", "Config/.. /settings.txt", "../Assets/Config/settings.txt" })
+        string[] invalidPaths =
+        [
+            settings, "C:settings.txt", "Config/../settings.txt", "Config/.. /settings.txt",
+            "../Assets/Config/settings.txt", "../../Assets/Config/../settings.txt", "../../Other/Config/settings.txt",
+        ];
+        foreach (var invalid in invalidPaths)
         {
-            Assert.Throws<InvalidOperationException>(() => NativeBuilder.ResolveRuntimeAsset(fixture.Root, "test.Entry", invalid));
+            Assert.Throws<InvalidOperationException>(() => NativeBuilder.ResolveRuntimeAsset(fixture.Root, module, "test.Entry", invalid));
         }
 
         var nested = Path.Combine(config, "Nested.libeproj");
         File.WriteAllText(nested, "{}");
         var failure = Assert.Throws<InvalidOperationException>(
-            () => NativeBuilder.ResolveRuntimeAsset(fixture.Root, "test.Entry", "Config/settings.txt"));
+            () => NativeBuilder.ResolveRuntimeAsset(fixture.Root, module, "test.Entry", "Config/settings.txt"));
         Assert.Contains("nested project", failure.Message);
         File.Delete(nested);
 
@@ -161,7 +169,7 @@ public sealed class NativeBuildTests
         try
         {
             var linked = Assert.Throws<InvalidOperationException>(
-                () => NativeBuilder.ResolveRuntimeAsset(fixture.Root, "test.Entry", "Link/other.txt"));
+                () => NativeBuilder.ResolveRuntimeAsset(fixture.Root, module, "test.Entry", "Link/other.txt"));
             Assert.Contains("crosses a link", linked.Message);
         }
         finally
@@ -196,7 +204,7 @@ public sealed class NativeBuildTests
         File.WriteAllText(Path.Combine(licenses, "engine.txt"), "engine license");
 
         var entry = fixture.Module("Entry", """
-            RuntimeAssets = ["Config/settings.txt"],
+            RuntimeAssets = ["../../../Assets/Config/settings.txt"],
             PrivateDependencies = ["test.Support"],
             """);
         var config = Path.Combine(fixture.Root, "Assets", "Config");
