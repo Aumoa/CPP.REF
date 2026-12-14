@@ -62,8 +62,27 @@ scenes containing C# actors declares its own `scriptEntryPoint`. Its
 the first build scene. Launch runs `BeginPlay()` after loading and configuring
 the scene and `EndPlay()` before shutting down the managed session. Left clicks
 in the standalone camera view use the same world-space callback as PIE.
-Declare assets looked up by gameplay code in the module's `RuntimeAssets`
-so BuildTool can include them and their dependencies in the package.
+For assets referenced by a scene, assign a reflected asset field in Properties
+and save the scene. For dynamic content outside the scene dependency graph,
+set `playerTarget` in the game manifest and open **Build Settings → Additional Assets**.
+Select an asset in Project and use **Add Selected Asset**. The list applies to
+that player target across platforms; other CLI targets can declare their own
+entries in `ProjectSettings/BuildSettings.yaml` under `additionalAssets`. Each
+entry includes the asset and its dependencies in the package. Runtime code
+still chooses when to load it. Use the scene list to include scenes.
+
+```yaml
+version: 2
+scenes: []
+additionalAssets:
+  ExamplePlayer:
+    - $asset:
+        type: Material
+        guid: 285194fa-79c2-4ab3-a9c8-d73ed403b4fe
+```
+
+Loose runtime files use the module's `RuntimeAssets` paths relative to its
+owning project's `Assets/` directory.
 
 ## Native Play session factory
 

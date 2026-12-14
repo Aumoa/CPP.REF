@@ -6108,6 +6108,8 @@ namespace libe
         {
             m_assetRoot,
         })
+        , m_packageTarget(buildService
+            ? std::filesystem::path(std::u16string_view(buildService->GetPackageTarget())).string() : std::string())
         , m_list(MakeShared<ListView>(GetEditorFont(), GetEditorFallbackFonts()))
         , m_status(CreateLabel(EditorText()))
         , m_buildTitle(CreateLabel(EditorText()))
@@ -6121,6 +6123,7 @@ namespace libe
         constexpr std::array names
         {
             u"Add Open Scene", u"Add Selected Scene", u"Up", u"Down", u"Remove", u"Build", u"Build and Run",
+            u"Additional Assets",
         };
         static_assert(names.size() == kActionCount);
         for (std::size_t index = 0; index < names.size(); ++index)
@@ -6165,10 +6168,11 @@ namespace libe
     void BuildSettingsWindow::RebuildRows()
     {
         std::vector<ListView::Row> rows;
-        rows.reserve(m_scenes.size());
-        for (std::size_t index = 0; index < m_scenes.size(); ++index)
+        const auto& entries = GetEntries();
+        rows.reserve(entries.size());
+        for (std::size_t index = 0; index < entries.size(); ++index)
         {
-            const auto& guid = m_scenes[index];
+            const auto& guid = entries[index].Guid;
             const auto path = m_assets.FindPath(guid);
             std::error_code error;
             const auto relative = path ? std::filesystem::relative(*path, m_assetRoot, error) : std::filesystem::path();
@@ -6192,9 +6196,15 @@ namespace libe
         const auto top = bounds.Y + kPadding;
         const auto bottom = std::max(top, bounds.Y + bounds.Height - kPadding);
         const auto width = std::max(0.0f, bounds.Width - 2 * kPadding);
+        const auto switchWidth = m_packageTarget.empty() ? 0.0f : std::min(148.0f, width * 0.5f);
+        const auto statusHeight = std::min(kLineHeight, bottom - top);
         m_statusBounds = SlateRect
         {
-            x, top, width, std::min(kLineHeight, bottom - top),
+            x, top, std::max(0.0f, width - switchWidth - kGap), statusHeight,
+        };
+        m_buttons[static_cast<std::size_t>(Action::ToggleAdditionalAssets)] = SlateRect
+        {
+            x + width - switchWidth, top, switchWidth, statusHeight,
         };
 
         const auto buttonBounds = [&](std::size_t offset, std::size_t count, float y, float maxWidth)
@@ -6270,6 +6280,10 @@ namespace libe
         for (std::size_t index = 0; index < m_buttons.size(); ++index)
         {
             const auto bounds = ToPixels(m_buttons[index]);
+            if (bounds.Width <= 0 || bounds.Height <= 0)
+            {
+                continue;
+            }
             const bool enabled = CanEdit(static_cast<Action>(index));
             Fill(draws, bounds, enabled ? kTabColor : kFieldColor);
             auto labelContext = draws.WithOpacity(enabled ? 1.0f : 0.45f);

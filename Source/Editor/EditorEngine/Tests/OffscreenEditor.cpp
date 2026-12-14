@@ -2951,6 +2951,21 @@ namespace
         const auto play = CreatePlayScene(*loaded, unsupported, nullptr);
         Require(play && SerializeScene(*play) == assigned, "Play cloning did not preserve the asset reference.");
         std::cout << "Editor saved both Material reference fields.\n";
+
+        const auto service = MakeShared<EditorBuildService>();
+        service->SetPackageTarget(EditorText
+        {
+            .Value = String(u"Pkg"),
+        });
+        const auto settings = MakeShared<BuildSettingsWindow>(std::filesystem::current_path(), service);
+        settings->OnOpen();
+        settings->Arrange(SlateRect
+        {
+            .Width = 600,
+            .Height = 420,
+        });
+        settings->Click(500, 20, {}, {});
+        settings->Click(170, 45, {}, "Assets/Profile.libeasset");
     }
 
     void VerifySceneFiles(Engine& engine)

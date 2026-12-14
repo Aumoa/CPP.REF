@@ -23,6 +23,8 @@ internal sealed class GameContent(string directory, bool server = false)
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly HashSet<string> m_runtimeAssetGuids = new(StringComparer.Ordinal);
     private string[] m_scenes = [];
+    private (string Type, string Guid)[] m_additionalAssets = [];
+    private string m_additionalAssetOrigin = "";
     private bool m_isMobile;
 
     private static string SceneSettings(EvaluatedProject project)
@@ -36,7 +38,11 @@ internal sealed class GameContent(string directory, bool server = false)
     {
         m_isMobile = project.IsMobile;
         var settings = SceneSettings(project);
-        m_scenes = File.Exists(settings) ? ReadSceneList(settings) : [];
+        if (File.Exists(settings))
+        {
+            (m_scenes, m_additionalAssets) = ReadBuildSettings(settings, project.Target.Name);
+            m_additionalAssetOrigin = $"'{settings}':additionalAssets.{project.Target.Name}";
+        }
         var selected = m_scenes.ToHashSet();
         var missing = m_scenes.ToHashSet();
 
@@ -249,6 +255,16 @@ internal sealed class GameContent(string directory, bool server = false)
         {
             Include(guid, "Scene", "Build Settings");
         }
+        for (var index = 0; index < m_additionalAssets.Length; ++index)
+        {
+            var (type, guid) = m_additionalAssets[index];
+            var origin = $"{m_additionalAssetOrigin}[{index}]";
+            if (server && type is ("Shader" or "Material" or "ColorTexture"))
+            {
+                throw new InvalidDataException($"{origin} selects {type} asset '{guid}', which is excluded from Server packages.");
+            }
+            Include(guid, type, origin);
+        }
         foreach (var guid in m_runtimeAssetGuids.Order(StringComparer.Ordinal))
         {
             var asset = m_assets[guid];
@@ -309,21 +325,53 @@ internal sealed class GameContent(string directory, bool server = false)
         }
     }
 
-    private static string[] ReadSceneList(string path)
+    private static (string[] Scenes, (string Type, string Guid)[] AdditionalAssets) ReadBuildSettings(string path, string target)
     {
         var settings = ReadMapping(path, 1024 * 1024);
-        if (settings.Children.Count != 2 || ReadScalar(settings, "version") != "1" ||
-            !settings.Children.TryGetValue(new YamlScalarNode("scenes"), out var value) ||
-            value is not YamlSequenceNode sequence || sequence.Children.Count > 4096)
+        var version = ReadScalar(settings, "version");
+        var profiles = ReadField(settings, "additionalAssets");
+        if (!(version == "1" && settings.Children.Count == 2 ||
+            version == "2" && settings.Children.Count == 3 && profiles is YamlMappingNode) ||
+            ReadField(settings, "scenes") is not YamlSequenceNode sequence || sequence.Children.Count > 4096)
         {
-            throw new InvalidDataException($"Expected version 1 and a bounded scene list in '{path}'.");
+            throw new InvalidDataException($"Expected version 1 or 2 and a bounded scene list in '{path}'.");
         }
         var scenes = sequence.Children.Select(node => (node as YamlScalarNode)?.Value ?? "").ToArray();
         if (scenes.Any(guid => !IsGuid(guid)) || scenes.Distinct(StringComparer.Ordinal).Count() != scenes.Length)
         {
             throw new InvalidDataException($"Expected unique scene GUIDs in '{path}'.");
         }
-        return scenes;
+        (string Type, string Guid)[] selected = [];
+        if (profiles is YamlMappingNode mapping)
+        {
+            foreach (var (key, value) in mapping.Children)
+            {
+                if (key is not YamlScalarNode { Value: { Length: > 0 } name } ||
+                    value is not YamlSequenceNode list || list.Children.Count > 4096)
+                {
+                    throw new InvalidDataException($"Expected a bounded asset list for each target in '{path}':additionalAssets.");
+                }
+
+                var refs = new List<(string Type, string Guid)>(list.Children.Count);
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var node in list.Children)
+                {
+                    var origin = $"'{path}':additionalAssets.{name}[{refs.Count}]";
+                    var reference = AssetReferenceDocument.Read(node, origin);
+                    if (reference.Type == "Scene" || reference.Guid.Length == 0 || !seen.Add(reference.Guid))
+                    {
+                        throw new InvalidDataException($"Expected a unique, nonempty, non-scene asset reference at {origin}.");
+                    }
+                    refs.Add(reference);
+                }
+
+                if (name == target)
+                {
+                    selected = refs.ToArray();
+                }
+            }
+        }
+        return (scenes, selected);
     }
 
     private static YamlMappingNode ReadMapping(string path, long maxBytes)

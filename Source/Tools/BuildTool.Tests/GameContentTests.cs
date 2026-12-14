@@ -110,6 +110,27 @@ public sealed class GameContentTests
         Assert.Contains(absentGuid, missing.Message);
         var wrongType = await Assert.ThrowsAsync<InvalidDataException>(() => PlanAsync(shaderGuid));
         Assert.Contains("is Shader", wrongType.Message);
+
+        await File.WriteAllTextAsync(Path.Combine(settings, "BuildSettings.yaml"), $$"""
+            version: 2
+            scenes: [{{sceneGuid}}]
+            additionalAssets:
+              OtherPlayer:
+                - $asset: {type: Material, guid: {{absentGuid}}}
+              Test:
+                - $asset: {type: Material, guid: {{materialGuid}}}
+            """);
+        Assert.Contains("Material.libeasset", await PlanAsync(""));
+        var excluded = await Assert.ThrowsAsync<InvalidDataException>(() => PlanAsync("", server: true));
+        Assert.Contains("additionalAssets.Test[0]", excluded.Message);
+        Assert.Contains("excluded from Server", excluded.Message);
+
+        var buildSettings = Path.Combine(settings, "BuildSettings.yaml");
+        var profile = await File.ReadAllTextAsync(buildSettings);
+        await File.WriteAllTextAsync(buildSettings, profile.Replace(materialGuid, absentGuid, StringComparison.Ordinal));
+        var missingRoot = await Assert.ThrowsAsync<InvalidDataException>(() => PlanAsync(""));
+        Assert.Contains("additionalAssets.Test[0]", missingRoot.Message);
+        Assert.Contains(absentGuid, missingRoot.Message);
     }
 
     [Fact]

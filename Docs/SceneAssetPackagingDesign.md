@@ -3,11 +3,14 @@
 Design for ENG-0007. The first milestone provides the
 [deferred native Material field](Serialization.md#deferred-native-material-fields)
 through editor selection, scene serialization and player packaging. Native
-`SharedPtr<Material>` properties also support [resolution on scene load](Serialization.md#native-material-fields). Data-asset
-support, Additional Assets and the loose-file path change are planned. Gameplay
-decides when to load a reference and how long to retain the result.
+`SharedPtr<Material>` properties support
+[resolution on scene load](Serialization.md#native-material-fields).
+[Additional Assets](PlayInEditor.md) supplies target-level roots and
+[RuntimeAssets](NativeBuild.md) uses Assets-relative paths.
+Gameplay decides when to load a reference and how long to retain the result.
+The engine still needs a reusable data asset format for reflected properties.
 
-## Packaging baseline
+## Packaging before ENG-0007
 
 - `GameContent.PrepareAsync` indexes game and engine assets using `.libeasset.meta`.
   For a standalone Engine game it stages the selected game scenes and eligible
@@ -23,7 +26,7 @@ decides when to load a reference and how long to retain the result.
   Materials for deployment. Desktop publication and the Android and iOS assembly
   paths reuse that content selection. The editor source tree and an ordinary
   player build can hide dependencies absent from the deployed package.
-- `NativeBuilder` currently resolves `RuntimeAssets` from the module directory.
+- `NativeBuilder` resolved `RuntimeAssets` from the module directory.
   Recognized engine assets become dependency roots. Desktop loose files keep
   their project-relative destination beside the executable.
 
@@ -112,12 +115,12 @@ from managed serialization after its field and inspector support is added.
 ## Additional roots and loose files
 
 Extend the existing Build Settings window and `ProjectSettings/BuildSettings.yaml`.
-The selected standalone target has an **Additional Assets** list populated from
-the Assets panel or a typed asset picker. The next schema version can store
-`additionalAssets` as a mapping from target name to typed asset records. A version
-1 settings file opens with an empty additional list. Saving retains other
-targets' entries and the existing external-edit check. The CLI uses the same
-settings and target identity. A profile entry includes the asset and its
+The editor uses the manifest's `playerTarget` for **Additional Assets** and
+adds items selected in the Project panel. Version 2 stores `additionalAssets`
+as a mapping from target name to typed asset records. A version 1 settings file
+opens with an empty additional list. Saving retains other targets' entries and
+the existing external-edit check. For a different target, author its list under
+that target's name and package it with BuildTool's `--target`. A profile entry includes the asset and its
 dependencies in that target's package. It creates no runtime preloads or
 implicit lookup keys. Scene-independent code can obtain the reference from an
 included catalog asset or supply the GUID when it makes its runtime choice.
@@ -138,9 +141,8 @@ normalized destination for collisions. Preserve the current platform packaging
 rules for loose files, including mobile restrictions.
 
 Change the engine's existing rules in the implementation commit and document
-the same prefix removal for external games. An old `../../Assets/…` declaration
-should yield a diagnostic with its replacement spelling when the old path
-resolves under that module's own Assets root. Coordinate the engine adoption
+the same prefix removal for external games. The runtime path diagnostic directs authors of old `../../Assets/…` declarations
+to remove the path prefix through `Assets/`. Coordinate the engine adoption
 with the game rule update. Engine asset entries already declared in
 `RuntimeAssets` can adopt the new path syntax first, then move to a reflected
 field or a build target's Additional Assets list when gameplay is wired.
