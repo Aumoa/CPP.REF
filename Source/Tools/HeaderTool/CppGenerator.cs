@@ -73,7 +73,7 @@ public static partial class MetadataGenerator
             }
             foreach (var type in group)
             {
-                if (type.IsValueType)
+                if (type.IsValueType && !type.IsNativeOnly)
                 {
                     header.Append("namespace libe::bindings::generated\n{\n    struct ")
                         .Append(StructBindingGenerator.AccessName(type.QualifiedName)).Append(";\n}\n");
@@ -87,7 +87,7 @@ public static partial class MetadataGenerator
                         .Append("#else\n#define ").Append(body).Append("_PROPERTIES\n#endif\n");
                 }
                 header.Append("#define ").Append(body)
-                    .Append(type.IsValueType ? " friend struct ::libe::bindings::generated::" + StructBindingGenerator.AccessName(type.QualifiedName) + "; " : " ")
+                    .Append(type.IsValueType && !type.IsNativeOnly ? " friend struct ::libe::bindings::generated::" + StructBindingGenerator.AccessName(type.QualifiedName) + "; " : " ")
                     .Append(type.Functions.Any(function => function.PropertyName is not null)
                         ? " friend struct ::libe::bindings::generated::" + PropertyModel.AccessType(type.QualifiedName) + "; " : " ")
                     .Append("public: static const ::libe::Type* StaticType() noexcept; ")

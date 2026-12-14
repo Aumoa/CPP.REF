@@ -141,6 +141,7 @@ internal sealed class GameContent(string directory, bool server = false)
     public IEnumerable<string> PackageFiles(string executableDirectory, CancellationToken cancellationToken)
     {
         var included = new HashSet<string>(StringComparer.Ordinal);
+        var pending = new Queue<(Asset Asset, string Guid, string Origin)>();
         var files = new List<string>
         {
             Path.Combine(directory, "Scenes.txt"),
@@ -187,6 +188,12 @@ internal sealed class GameContent(string directory, bool server = false)
                 return;
             }
 
+            pending.Enqueue((asset, guid, referencedBy));
+        }
+
+        void IncludeDependencies(Asset asset, string guid, string referencedBy)
+        {
+            var type = asset.Type;
             var origin = $"{referencedBy} -> '{asset.Source}'";
             files.Add(asset.Output);
             files.Add(asset.Output + ".meta");
@@ -206,6 +213,17 @@ internal sealed class GameContent(string directory, bool server = false)
             else if (type is "SkeletalMesh" or "AnimationClip")
             {
                 Include(ReadSkeletonReference(asset), "Skeleton", origin);
+            }
+            else if (type == "DataAsset")
+            {
+                var document = ReadMapping(asset.Source, 1024 * 1024);
+                if (document.Children.Count != 3 || ReadScalar(document, "version") != "1" ||
+                    string.IsNullOrEmpty(ReadScalar(document, "schema")) ||
+                    ReadField(document, "properties") is not YamlMappingNode properties)
+                {
+                    throw new InvalidDataException($"Expected a version 1 DataAsset with schema and properties at {origin}.");
+                }
+                IncludeProperties(properties, origin + ".properties");
             }
             else if (type == "Scene")
             {
@@ -269,6 +287,11 @@ internal sealed class GameContent(string directory, bool server = false)
         {
             var asset = m_assets[guid];
             Include(guid, asset.Type, "RuntimeAssets");
+        }
+        while (pending.TryDequeue(out var item))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            IncludeDependencies(item.Asset, item.Guid, item.Origin);
         }
         return files;
     }

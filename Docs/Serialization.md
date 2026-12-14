@@ -314,6 +314,63 @@ diagnostic. Dedicated server packages strip render materials and their scene
 fields restore as empty. Other SharedPtr fields retain their ordinary native
 semantics.
 
+### Native data assets
+
+Use a `LIBESTRUCT(NativeOnly)` with `LIBEPROPERTY()` fields for project data. A
+`.libeasset` with metadata type `DataAsset` stores the reflected schema name
+and the same named property values used by YAML archives.
+
+```cpp
+LIBESTRUCT(NativeOnly)
+struct SurfaceSettings
+{
+    GENERATED_BODY()
+
+public:
+    LIBEPROPERTY()
+    libe::AssetRef<libe::Material> Surface;
+};
+
+// A field on a native Actor or Component.
+LIBEPROPERTY()
+libe::AssetRef<libe::DataAsset> m_settings;
+
+// Once the configuration is needed.
+const auto settings = scene.LoadAsset(m_settings).Read<SurfaceSettings>();
+if (settings.Surface)
+{
+    mesh.SetMaterial(scene.LoadAsset(settings.Surface));
+}
+```
+
+Assign the data asset in the scene's Properties panel. A project can author
+the file as YAML or produce the document text with
+`DataAsset::From(settings).ToYaml()`. Pair the document with the usual version 1
+`.libeasset.meta` file containing its stable GUID and `type: DataAsset`.
+
+```yaml
+version: 1
+schema: SurfaceSettings
+properties:
+  Surface:
+    $asset:
+      type: Material
+      guid: 285194fa-79c2-4ab3-a9c8-d73ed403b4fe
+```
+
+Use the fully qualified reflected name for a namespaced struct. Opening a
+scene restores its `AssetRef<DataAsset>` by GUID. `LoadAsset` reads the
+document and `Read<T>()` checks the schema and restores the values into a
+new `T`. A reference field in that record remains deferred. For a record
+with eager `SharedPtr<Material>` fields, pass the scene registry to
+`Read<T>(assets.get())`, keeping the result of `scene.GetAssets()` alive
+for the call.
+
+BuildTool follows the stored typed references in data asset properties
+from scene and Additional Assets roots. It includes shared and cyclic
+dependencies once and validates each reference's expected type. Data
+asset payloads retain their YAML in the deployment package.
+
 ### Deferred native Material fields
 
 A reflected native Actor or Component can declare a Material reference:

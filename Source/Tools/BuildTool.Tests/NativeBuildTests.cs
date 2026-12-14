@@ -183,7 +183,22 @@ public sealed class NativeBuildTests
         var target = fixture.Targets["Targets/Test.Target.json"];
         target["outputKind"] = "Executable";
         target["type"] = "Server";
-        var entry = fixture.Module("Entry", settings: """RuntimeAssets = ["Config/settings.txt"],""");
+        using var engine = new GenerationFixture(shortPath: true);
+        var support = engine.Module("Support", """RuntimeAssets = ["Licenses/engine.txt"],""");
+        var nestedModule = Path.Combine(engine.Root, "Source", "Runtime", "Packages", "Common", "Support");
+        var publicHeaders = Directory.CreateDirectory(Path.Combine(nestedModule, "Public")).FullName;
+        var privateSources = Directory.CreateDirectory(Path.Combine(nestedModule, "Private")).FullName;
+        var originalModule = Path.GetDirectoryName(support)!;
+        File.Move(support, Path.Combine(nestedModule, "Support.Module.cs"));
+        File.Move(Path.Combine(originalModule, "Public", "Support.h"), Path.Combine(publicHeaders, "Support.h"));
+        File.Move(Path.Combine(originalModule, "Private", "Support.cpp"), Path.Combine(privateSources, "Support.cpp"));
+        var licenses = Directory.CreateDirectory(Path.Combine(engine.Root, "Assets", "Licenses")).FullName;
+        File.WriteAllText(Path.Combine(licenses, "engine.txt"), "engine license");
+
+        var entry = fixture.Module("Entry", """
+            RuntimeAssets = ["Config/settings.txt"],
+            PrivateDependencies = ["test.Support"],
+            """);
         var config = Path.Combine(fixture.Root, "Assets", "Config");
         Directory.CreateDirectory(config);
         File.WriteAllText(Path.Combine(config, "settings.txt"), "runtime settings");
@@ -195,7 +210,8 @@ public sealed class NativeBuildTests
             }
             """);
         var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
-        var project = await EvaluatedProject.LoadAsync(fixture.WriteDefinitions(), "Test", platform, "x64");
+        var project = await EvaluatedProject.LoadAsync(fixture.WriteDefinitions(), "Test", platform, "x64",
+            enginePath: engine.WriteDefinitions());
         Task<BuildResult> Package(string? output = null) => NativeBuilder.ExecuteAsync(project,
             BuildConfiguration.Release, "package", "default", null, 2, default, TextWriter.Null, output);
         var artifacts = Path.Combine(fixture.Root, "Artifacts");
@@ -224,6 +240,7 @@ public sealed class NativeBuildTests
         Assert.Equal(0, (await Package(custom)).Linked);
         Assert.Equal(Hash(deployed), Hash(Path.Combine(custom, binary)));
         Assert.Equal("runtime settings", File.ReadAllText(Path.Combine(custom, "test.Entry", "Assets", "Config", "settings.txt")));
+        Assert.Equal("engine license", File.ReadAllText(Path.Combine(custom, "test.Entry", "Assets", "Licenses", "engine.txt")));
         Assert.Equal(archive, Assert.Single(Directory.GetDirectories(symbols)));
 
         // A damaged archive must not silently accompany a newly published package.

@@ -27,6 +27,13 @@ public sealed record ReflectedType(
         init;
     }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsNativeOnly
+    {
+        get;
+        init;
+    }
+
     public ImmutableArray<ReflectedField> Fields
     {
         get;
@@ -316,6 +323,11 @@ public static partial class MetadataGenerator
                 index = annotationEnd;
                 continue;
             }
+            var isNativeOnly = isValueType && annotationEnd == index + 3 && tokens[index + 2].Text == "NativeOnly";
+            if (isValueType && annotationEnd != index + 2 && !isNativeOnly)
+            {
+                throw Error(sourcePath, tokens[index].Line, "LIBESTRUCT accepts only the optional NativeOnly marker.");
+            }
             var classIndex = FindClassDeclaration(tokens, annotationEnd + 1, sourcePath, tokens[index].Line);
             var classNameIndex = FindClassName(tokens, classIndex, sourcePath);
             var bodyIndex = FindClassBody(tokens, classNameIndex + 1, sourcePath);
@@ -372,6 +384,7 @@ public static partial class MetadataGenerator
                 tokens.Skip(classNameIndex + 1).Take(bodyIndex - classNameIndex - 1).Any(token => token.Text == "final"))
             {
                 IsValueType = isValueType,
+                IsNativeOnly = isNativeOnly,
                 Fields = ParseFields(tokens, bodyIndex, classEnd, isStruct, sourcePath, parsedFields),
                 Functions = ParseFunctions(tokens, bodyIndex, classEnd, isStruct, sourcePath, parsedFunctions),
             });

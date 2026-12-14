@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AnimationClip.h"
+#include "DataAsset.h"
 #include "SharedRef.h"
 #include "StaticMesh.h"
 #include "Material.h"
@@ -33,6 +34,7 @@ namespace libe
         SharedRef<AnimationClip> LoadAnimationClip(std::string_view guid) const;
         SharedRef<Shader> LoadShader(std::string_view guid) const;
         SharedRef<Material> LoadMaterial(std::string_view guid) const;
+        LIBE_GAME_API DataAsset LoadDataAsset(std::string_view guid) const;
         std::shared_ptr<const ColorTexture> LoadColorTexture(std::string_view guid) const;
 
     private:

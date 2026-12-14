@@ -125,6 +125,20 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                     float m_radius = 2.0f;
                 };
 
+                LIBESTRUCT(NativeOnly)
+                struct ZoneConfig
+                {
+                    GENERATED_BODY()
+
+                public:
+                    LIBEPROPERTY()
+                    int32_t Count = 0;
+                    LIBEPROPERTY()
+                    libe::AssetRef<libe::DataAsset> Next;
+                    LIBEPROPERTY()
+                    libe::AssetRef<libe::Material> Surface;
+                };
+
                 LIBECLASS()
                 class ZoneMaterialLoader final : public libe::Component
                 {
@@ -145,11 +159,18 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                         return m_eager;
                     }
 
+                    const libe::AssetRef<libe::DataAsset>& GetConfig() const noexcept
+                    {
+                        return m_config;
+                    }
+
                 private:
                     LIBEPROPERTY()
                     libe::AssetRef<libe::Material> m_material;
                     LIBEPROPERTY()
                     libe::SharedPtr<libe::Material> m_eager = nullptr;
+                    LIBEPROPERTY()
+                    libe::AssetRef<libe::DataAsset> m_config;
                 };
             }
             """);
@@ -418,8 +439,11 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         await File.WriteAllTextAsync(toonAsset + ".meta", "");
         await File.WriteAllTextAsync(toonBinary, "");
 
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(verifyPhysics ? 10 : 4));
-        await NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 4, timeout.Token);
+        using (var buildTimeout = new CancellationTokenSource(TimeSpan.FromMinutes(verifyPhysics ? 10 : 4)))
+        {
+            await NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 4, buildTimeout.Token);
+        }
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         Assert.False(File.Exists(toonAsset));
         Assert.False(File.Exists(toonAsset + ".meta"));
         Assert.False(File.Exists(toonBinary));
@@ -563,6 +587,9 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         const string eagerId = "c0756797-af9d-4021-86cc-37dc1a9118ec";
         const string profileId = "1fe4c44e-4a22-42fc-98a8-a86f38d2f3da";
         const string unusedId = "1d1af06f-cc45-41d2-83f8-d13826f451d5";
+        const string rootId = "50783abf-561d-4602-9d93-bbcf2aed38da";
+        const string leafId = "a2fca4d7-a8d3-479d-90d4-4c874699a2ed";
+        const string leafMaterialId = "3200eb74-63f4-4493-b37c-62767509bf81";
         const string shaderId = "0d559df5-ff39-40e0-b746-c610b4c0a5e9";
         var assets = Path.Combine(game.Root, "Assets");
         Directory.CreateDirectory(assets);
@@ -584,6 +611,26 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         await WriteAssetAsync(Path.Combine(assets, "Unused.libeasset"), unusedId, "Material", $$"""
             version: 1
             shader: {{shaderId}}
+            """);
+        await WriteAssetAsync(Path.Combine(assets, "NestedOnly.libeasset"), leafMaterialId, "Material", $$"""
+            version: 1
+            shader: {{shaderId}}
+            roughness: 0.125
+            """);
+        await WriteAssetAsync(Path.Combine(assets, "DataRoot.libeasset"), rootId, "DataAsset", $$"""
+            version: 1
+            schema: scene_probe::ZoneConfig
+            properties:
+              Count: 9
+              Next: {$asset: {type: DataAsset, guid: "{{leafId}}"} }
+            """);
+        await WriteAssetAsync(Path.Combine(assets, "DataLeaf.libeasset"), leafId, "DataAsset", $$"""
+            version: 1
+            schema: scene_probe::ZoneConfig
+            properties:
+              Count: 17
+              Next: {$asset: {type: DataAsset, guid: "{{rootId}}"} }
+              Surface: {$asset: {type: Material, guid: "{{leafMaterialId}}"} }
             """);
         var scene = Path.Combine(assets, "DeferredScene.libeasset");
         await WriteAssetAsync(scene, sceneId, "Scene", """
@@ -613,11 +660,14 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         var editorSettings = Path.Combine(game.Root, "Artifacts", "Editor");
         Directory.CreateDirectory(editorSettings);
         await File.WriteAllTextAsync(Path.Combine(editorSettings, $"TestEngine.{platform}.last-scene"), sceneId);
-        Assert.Contains("Editor saved both Material reference fields.",
+        Assert.Contains("Editor saved Material and DataAsset reference fields.",
             await runEditor(game.Root, [gameManifest, "asset-ref"]));
         var savedScene = await File.ReadAllTextAsync(scene);
         Assert.Contains(materialId, savedScene);
         Assert.Contains(eagerId, savedScene);
+        Assert.Contains(rootId, savedScene);
+        Assert.DoesNotContain(leafId, savedScene);
+        Assert.DoesNotContain(leafMaterialId, savedScene);
         Assert.DoesNotContain(profileId, savedScene);
         var savedSettings = await File.ReadAllTextAsync(buildSettings);
         Assert.Contains(profileId, savedSettings);
@@ -638,6 +688,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
             #include "AssetRegistry.h"
             #include "PlatformProcess.h"
             #include "ZoneComponent.h"
+            #include <fstream>
             #include <iostream>
 
             int main()
@@ -684,6 +735,28 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                     {
                         throw std::runtime_error("Could not load the Material included only through Additional Assets.");
                     }
+                    std::filesystem::copy_file(root / "Data.payload", root / "GameContent/Assets/Game/DataRoot.libeasset",
+                        std::filesystem::copy_options::overwrite_existing);
+                    const auto config = scene->LoadAsset(component->GetConfig()).Read<scene_probe::ZoneConfig>();
+                    auto leaf = scene->LoadAsset(config.Next).Read<scene_probe::ZoneConfig>();
+                    const auto material = scene->LoadAsset(leaf.Surface);
+                    if (config.Count != 9 || leaf.Count != 17 || leaf.Next != component->GetConfig() ||
+                        material->GetGuid() != "{{leafMaterialId}}" || material->GetReflectance().Roughness != 0.125f)
+                    {
+                        throw std::runtime_error("Could not load the recursive data asset dependencies.");
+                    }
+
+                    const auto savedData = root / "RoundTrip.libeasset";
+                    {
+                        std::ofstream file(savedData, std::ios::binary);
+                        file << libe::DataAsset::From(leaf).ToYaml();
+                    }
+                    const auto roundTrip = libe::DataAsset::Load(savedData).Read<scene_probe::ZoneConfig>();
+                    if (roundTrip.Count != leaf.Count || roundTrip.Next != leaf.Next || roundTrip.Surface != leaf.Surface)
+                    {
+                        throw std::runtime_error("The serialized data asset did not preserve its properties.");
+                    }
+                    std::cout << "Isolated player loaded the recursive DataAssets and their Material.\n";
                     std::cout << "Isolated player restored the shared Material at startup and loaded the deferred Material on demand.\n";
                     std::cout << "Isolated player loaded the Additional Assets Material from its selected target.\n";
                     return 0;
@@ -718,6 +791,11 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         Assert.True(File.Exists(cooked + ".meta"));
         Assert.Single(Directory.GetFiles(content, "Eager.libeasset", SearchOption.AllDirectories));
         Assert.Single(Directory.GetFiles(content, "Profile.libeasset", SearchOption.AllDirectories));
+        var data = Assert.Single(Directory.GetFiles(content, "DataRoot.libeasset", SearchOption.AllDirectories));
+        Assert.Single(Directory.GetFiles(content, "DataLeaf.libeasset", SearchOption.AllDirectories));
+        Assert.Single(Directory.GetFiles(content, "NestedOnly.libeasset", SearchOption.AllDirectories));
+        File.Copy(data, Path.Combine(executableRoot, "Data.payload"));
+        await File.WriteAllTextAsync(data, "Invalid before first demand", timeout.Token);
         Assert.Empty(Directory.GetFiles(content, "Unused.libeasset*", SearchOption.AllDirectories));
         Assert.True(File.Exists(Path.Combine(executableRoot, "Shaders", shaderId + ".bin")));
         Assert.Equal("LMT4"u8.ToArray(), (await File.ReadAllBytesAsync(cooked, timeout.Token))[..4]);
@@ -740,6 +818,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                 output.WriteLine(result);
                 Assert.Contains("Isolated player restored the shared Material at startup and loaded the deferred Material on demand.", result);
                 Assert.Contains("Isolated player loaded the Additional Assets Material from its selected target.", result);
+                Assert.Contains("Isolated player loaded the recursive DataAssets and their Material.", result);
             }
             finally
             {

@@ -40,7 +40,7 @@ internal static class ManagedClassModel
                 {
                     throw new InvalidOperationException($"{pair.Module.RulesPath}: Duplicate reflected type {key}.");
                 }
-                if (identities.ContainsKey(key))
+                if (type.IsNativeOnly || identities.ContainsKey(key))
                 {
                     continue;
                 }

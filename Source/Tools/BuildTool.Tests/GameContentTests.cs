@@ -134,6 +134,66 @@ public sealed class GameContentTests
     }
 
     [Fact]
+    public async Task DataAssetDependenciesReportTheChainAndValidateEveryIncomingType()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.Module("Entry");
+        var project = await EvaluatedProject.LoadAsync(fixture.WriteDefinitions(), "Test", "Windows", "x64");
+        var assets = Path.Combine(fixture.Root, "Assets");
+        var settings = Path.Combine(fixture.Root, "ProjectSettings");
+        Directory.CreateDirectory(assets);
+        Directory.CreateDirectory(settings);
+        const string root = "50783abf-561d-4602-9d93-bbcf2aed38da";
+        const string leaf = "a2fca4d7-a8d3-479d-90d4-4c874699a2ed";
+        const string missing = "3200eb74-63f4-4493-b37c-62767509bf81";
+        await File.WriteAllTextAsync(Path.Combine(settings, "BuildSettings.yaml"), $$"""
+            version: 2
+            scenes: []
+            additionalAssets:
+              Test:
+                - $asset: {type: DataAsset, guid: {{root}}}
+            """);
+        async Task WriteAsset(string name, string guid, string type, string next)
+        {
+            var path = Path.Combine(assets, name + ".libeasset");
+            await File.WriteAllTextAsync(path + ".meta", $"version: 1\ntype: DataAsset\nguid: {guid}\n");
+            await File.WriteAllTextAsync(path, $$"""
+                version: 1
+                schema: probe::Settings
+                properties:
+                  nested:
+                    next: {$asset: {type: {{type}}, guid: {{next}}} }
+                    text: "{{missing}}"
+                """);
+        }
+
+        await WriteAsset("Root", root, "DataAsset", leaf);
+        await WriteAsset("Leaf", leaf, "DataAsset", root);
+        var output = Path.Combine(fixture.Root, "Output");
+        async Task<string[]> PlanAsync()
+        {
+            var content = new GameContent(Path.Combine(output, "GameContent"));
+            await content.PrepareAsync(project, Path.Combine(output, "Obj"), [], CancellationToken.None);
+            return content.PackageFiles(output, CancellationToken.None).Select(Path.GetFileName).OfType<string>().ToArray();
+        }
+        var files = await PlanAsync();
+        Assert.Single(files, name => name == "Root.libeasset");
+        Assert.Single(files, name => name == "Leaf.libeasset");
+
+        await WriteAsset("Leaf", leaf, "DataAsset", missing);
+        var absent = await Assert.ThrowsAsync<InvalidDataException>(() => PlanAsync());
+        Assert.Contains("additionalAssets.Test[0]", absent.Message);
+        Assert.Contains("Root.libeasset'.properties.nested.next", absent.Message);
+        Assert.Contains("Leaf.libeasset'.properties.nested.next", absent.Message);
+        Assert.Contains(missing, absent.Message);
+
+        await WriteAsset("Leaf", leaf, "Material", root);
+        var wrongType = await Assert.ThrowsAsync<InvalidDataException>(() => PlanAsync());
+        Assert.Contains("as Material", wrongType.Message);
+        Assert.Contains("is DataAsset", wrongType.Message);
+    }
+
+    [Fact]
     public async Task RebuildKeepsSceneOrderAndRepackagesOnlyReferencedAssets()
     {
         using var fixture = new GenerationFixture();

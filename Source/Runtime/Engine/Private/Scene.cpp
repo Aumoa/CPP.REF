@@ -317,6 +317,15 @@ namespace libe
         return m_state->Assets->LoadMaterial(reference.GetGuid());
     }
 
+    DataAsset Scene::LoadAsset(const AssetRef<DataAsset>& reference) const
+    {
+        if (!m_state->Assets)
+        {
+            throw std::logic_error("This scene has no asset registry.");
+        }
+        return m_state->Assets->LoadDataAsset(reference.GetGuid());
+    }
+
     std::shared_ptr<const ColorTexture> Scene::LoadColorTexture(const ScriptText& guid) const
     {
         if (!m_state->Assets)

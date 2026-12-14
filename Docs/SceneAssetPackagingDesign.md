@@ -8,7 +8,8 @@ through editor selection, scene serialization and player packaging. Native
 [Additional Assets](PlayInEditor.md) supplies target-level roots and
 [RuntimeAssets](NativeBuild.md) uses Assets-relative paths.
 Gameplay decides when to load a reference and how long to retain the result.
-The engine still needs a reusable data asset format for reflected properties.
+[Native data assets](Serialization.md#native-data-assets) store reflected
+property records and contribute their saved references to the same dependency walk.
 
 ## Packaging before ENG-0007
 
@@ -151,8 +152,8 @@ field or a build target's Additional Assets list when gameplay is wired.
 
 1. Introduce the typed value and reusable direct-reference reader. Ship the
    native Material field through scene Save, editor selection, the cooker and
-   deferred runtime load. Extend coverage to the supported data-asset formats
-   using the same field and dependency reader.
+   deferred runtime load. Use the DataAsset format for native record values and follow its stored typed
+   references using the same dependency reader.
 2. Add target-specific Additional Assets in Build Settings. Migrate the owned
    module declarations and verify the loose-file resolver at multiple depths
    in both engine and game projects.

@@ -81,18 +81,21 @@ namespace libe
                     return;
                 }
                 const auto label = m_prefix + FieldLabel(name);
-                if (type == typeid(AssetRef<Material>))
+                const auto drawAssetReference = [&]<class T>(std::type_identity<T>)
                 {
-                    auto property = Bind(*static_cast<AssetRef<Material>*>(value));
+                    if (type != typeid(T))
+                    {
+                        return false;
+                    }
+                    auto property = Bind(*static_cast<T*>(value));
                     property.Label = label;
                     m_drawers.BuildAssetReference(m_view, property);
-                    return;
-                }
-                if (type == typeid(SharedPtr<Material>))
+                    return true;
+                };
+                if (drawAssetReference(std::type_identity<AssetRef<Material>>()) ||
+                    drawAssetReference(std::type_identity<SharedPtr<Material>>()) ||
+                    drawAssetReference(std::type_identity<AssetRef<DataAsset>>()))
                 {
-                    auto property = Bind(*static_cast<SharedPtr<Material>*>(value));
-                    property.Label = label;
-                    m_drawers.BuildAssetReference(m_view, property);
                     return;
                 }
                 const auto draw = [&]<class... T>(std::type_identity<T>...)

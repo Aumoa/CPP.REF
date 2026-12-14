@@ -7,12 +7,16 @@
 namespace libe
 {
     class Material;
+    class DataAsset;
 
     template<class T>
     inline constexpr std::string_view kAssetRefType = {};
 
     template<>
     inline constexpr std::string_view kAssetRefType<Material> = kMaterialAssetType;
+
+    template<>
+    inline constexpr std::string_view kAssetRefType<DataAsset> = kDataAssetType;
 
     namespace detail
     {

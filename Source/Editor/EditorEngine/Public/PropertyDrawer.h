@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AssetRef.h"
 #include "SharedRef.h"
 #include "PropertiesEditor.h"
 #include <functional>
@@ -13,7 +14,6 @@
 namespace libe
 {
     class AssetRegistry;
-    template<class T> class AssetRef;
     class Material;
 
     class PropertyHandle
@@ -73,7 +73,19 @@ namespace libe
 
         void RegisterAssembly(const Assembly& assembly);
         void SetAssetRegistry(const std::shared_ptr<AssetRegistry>& assets);
-        void BuildAssetReference(PropertiesEditor& view, const TypedPropertyHandle<AssetRef<Material>>& property) const;
+        template<class T>
+        void BuildAssetReference(PropertiesEditor& view, const TypedPropertyHandle<AssetRef<T>>& property) const
+        {
+            BuildAssetPicker(view, property.Label, kAssetRefType<T>, [property]
+            {
+                const auto value = property.Read();
+                return value ? value->GetGuid() : std::string();
+            }, [property](std::string_view guid)
+            {
+                property.Write(AssetRef<T>(guid));
+            });
+        }
+
         void BuildAssetReference(PropertiesEditor& view, const TypedPropertyHandle<SharedPtr<Material>>& property) const;
         bool TryBuild(PropertiesEditor& view, const PropertyHandle& property) const;
         void Build(PropertiesEditor& view, const PropertyHandle& property, DrawField custom = nullptr) const;
@@ -131,7 +143,8 @@ namespace libe
         }
 
     private:
-        void BuildMaterialPicker(PropertiesEditor& view, const String& label, std::function<std::string()> readGuid,
+        void BuildAssetPicker(PropertiesEditor& view, const String& label, std::string_view assetType,
+            std::function<std::string()> readGuid,
             std::function<void(std::string_view)> assign) const;
         std::weak_ptr<AssetRegistry> m_assets;
         std::unordered_map<std::type_index, SharedRef<PropertyDrawer>> m_drawers;

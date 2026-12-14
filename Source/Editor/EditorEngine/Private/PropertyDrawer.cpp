@@ -1,5 +1,4 @@
 #include "PropertyDrawer.h"
-#include "AssetRef.h"
 #include "AssetRegistry.h"
 #include "PlatformProcess.h"
 #include "PropertiesEditor.h"
@@ -14,22 +13,9 @@ namespace libe
     }
 
     void PropertyDrawerRegistry::BuildAssetReference(PropertiesEditor& view,
-        const TypedPropertyHandle<AssetRef<Material>>& property) const
-    {
-        BuildMaterialPicker(view, property.Label, [property]
-        {
-            const auto value = property.Read();
-            return value ? value->GetGuid() : std::string();
-        }, [property](std::string_view guid)
-        {
-            property.Write(AssetRef<Material>(guid));
-        });
-    }
-
-    void PropertyDrawerRegistry::BuildAssetReference(PropertiesEditor& view,
         const TypedPropertyHandle<SharedPtr<Material>>& property) const
     {
-        BuildMaterialPicker(view, property.Label, [property]
+        BuildAssetPicker(view, property.Label, kMaterialAssetType, [property]
         {
             const auto value = property.Read();
             return value && *value ? std::string((*value)->GetGuid()) : std::string();
@@ -54,8 +40,9 @@ namespace libe
         });
     }
 
-    void PropertyDrawerRegistry::BuildMaterialPicker(PropertiesEditor& view, const String& label,
-        std::function<std::string()> readGuid, std::function<void(std::string_view)> assign) const
+    void PropertyDrawerRegistry::BuildAssetPicker(PropertiesEditor& view, const String& label,
+        std::string_view assetType, std::function<std::string()> readGuid,
+        std::function<void(std::string_view)> assign) const
     {
         const auto read = [readGuid = std::move(readGuid), assets = m_assets]
         {
@@ -83,7 +70,7 @@ namespace libe
             const auto current = read();
             return std::exchange(previous, current) != current;
         });
-        view.AddMenu(String(u"Choose ") + label, [assign = std::move(assign), assets = m_assets]
+        view.AddMenu(String(u"Choose ") + label, [assetType, assign = std::move(assign), assets = m_assets]
         {
             std::vector<PropertiesEditor::Choice> choices;
             choices.push_back(PropertiesEditor::Choice
@@ -98,7 +85,7 @@ namespace libe
             {
                 try
                 {
-                    for (const auto& guid : registry->FindAssets(kMaterialAssetType))
+                    for (const auto& guid : registry->FindAssets(assetType))
                     {
                         const auto path = registry->FindPath(guid);
                         choices.push_back(PropertiesEditor::Choice
