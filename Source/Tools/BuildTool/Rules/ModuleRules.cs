@@ -216,8 +216,8 @@ public sealed record ModuleDefinition : NativeDefinition
         init;
     } = [];
 
-    // Paths relative to the rule file, beneath the owning project's Assets directory.
-    // Executables that include this module receive the files at their project-relative paths.
+    // Paths relative to the owning project's Assets directory, independent of the rule file.
+    // Loose files are staged beneath Assets beside the executable at the same relative path.
     public ImmutableArray<string> RuntimeAssets
     {
         get;

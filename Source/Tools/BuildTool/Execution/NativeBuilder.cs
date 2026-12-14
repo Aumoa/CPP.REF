@@ -352,18 +352,7 @@ internal static class NativeBuilder
             {
                 foreach (var asset in module.Definition.RuntimeAssets)
                 {
-                    if (Path.IsPathRooted(asset))
-                    {
-                        throw new InvalidOperationException($"{module.Id}: expected a relative runtime asset path: {asset}");
-                    }
-                    var source = Manifest.InputPath(module.ProjectRoot,
-                        Path.GetRelativePath(module.ProjectRoot, Path.GetFullPath(asset, module.Directory)));
-                    var relative = Path.GetRelativePath(module.ProjectRoot, source);
-                    if (!relative.StartsWith("Assets" + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
-                        !File.Exists(source))
-                    {
-                        throw new InvalidOperationException($"{module.Id}: expected an existing runtime file under Assets/: {source}");
-                    }
+                    var (source, relative) = ResolveRuntimeAsset(module.ProjectRoot, module.Id, asset);
                     var descriptor = source.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) ? source[..^5] : source;
                     if (!inactiveDescriptors.Contains(descriptor))
                     {
@@ -612,6 +601,44 @@ internal static class NativeBuilder
 
     // A module-only link sees the current headers but uses a previously linked host.
     // Fingerprint the two sides' compile settings and all host headers, including generated reflection.
+    internal static (string Source, string Relative) ResolveRuntimeAsset(string projectRoot, string moduleId, string asset)
+    {
+        var parts = asset.Split('/', '\\');
+        if (parts.Any(part => part.Length == 0 || part.EndsWith('.') || part.EndsWith(' ') ||
+            part.Any(character => char.IsControl(character) || "<>:\"|?*".Contains(character))))
+        {
+            throw new InvalidOperationException(
+                $"{moduleId}: expected a file path relative to Assets/ without absolute or parent components: '{asset}'. " +
+                "For an old module-relative path, remove the prefix through Assets/.");
+        }
+
+        var relative = Path.Combine("Assets", Path.Combine(parts));
+        var source = Path.Combine(projectRoot, "Assets");
+        for (var index = 0; index <= parts.Length; ++index)
+        {
+            if (index > 0)
+            {
+                source = Path.Combine(source, parts[index - 1]);
+            }
+
+            var isFile = index == parts.Length;
+            if (!(isFile ? File.Exists(source) : Directory.Exists(source)))
+            {
+                throw new InvalidOperationException($"{moduleId}: expected an existing runtime file under Assets/: '{asset}'.");
+            }
+            if ((File.GetAttributes(source) & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new InvalidOperationException($"{moduleId}: runtime asset '{asset}' crosses a link at '{source}'.");
+            }
+            if (!isFile && Manifest.IsProjectRoot(source))
+            {
+                throw new InvalidOperationException($"{moduleId}: runtime asset '{asset}' crosses a nested project at '{source}'.");
+            }
+        }
+
+        return (source, relative);
+    }
+
     private static async Task<string> HostContractAsync(EvaluatedConfiguration configuration, string toolchain,
         string objectRoot, CancellationToken cancellationToken)
     {

@@ -115,6 +115,62 @@ public sealed class NativeBuildTests
     }
 
     [Fact]
+    public void RuntimeAssetPathsStayInsideTheOwningAssetsDirectory()
+    {
+        using var fixture = new GenerationFixture();
+        var assets = Path.Combine(fixture.Root, "Assets");
+        var config = Path.Combine(assets, "Config");
+        Directory.CreateDirectory(config);
+        var settings = Path.Combine(config, "settings.txt");
+        File.WriteAllText(settings, "runtime settings");
+
+        var resolved = NativeBuilder.ResolveRuntimeAsset(fixture.Root, "test.Entry", "Config/settings.txt");
+        Assert.Equal((settings, Path.Combine("Assets", "Config", "settings.txt")), resolved);
+        foreach (var invalid in new[] { settings, "C:settings.txt", "Config/../settings.txt", "Config/.. /settings.txt", "../Assets/Config/settings.txt" })
+        {
+            Assert.Throws<InvalidOperationException>(() => NativeBuilder.ResolveRuntimeAsset(fixture.Root, "test.Entry", invalid));
+        }
+
+        var nested = Path.Combine(config, "Nested.libeproj");
+        File.WriteAllText(nested, "{}");
+        var failure = Assert.Throws<InvalidOperationException>(
+            () => NativeBuilder.ResolveRuntimeAsset(fixture.Root, "test.Entry", "Config/settings.txt"));
+        Assert.Contains("nested project", failure.Message);
+        File.Delete(nested);
+
+        using var otherProject = new GenerationFixture();
+        var otherAssets = Path.Combine(otherProject.Root, "Assets");
+        Directory.CreateDirectory(otherAssets);
+        File.WriteAllText(Path.Combine(otherAssets, "other.txt"), "other project");
+        var link = Path.Combine(assets, "Link");
+        if (OperatingSystem.IsWindows())
+        {
+            using var junction = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe")
+            {
+                Arguments = $"/d /c mklink /j \"{link}\" \"{otherAssets}\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            })!;
+            junction.WaitForExit();
+            Assert.Equal(0, junction.ExitCode);
+        }
+        else
+        {
+            Directory.CreateSymbolicLink(link, otherAssets);
+        }
+        try
+        {
+            var linked = Assert.Throws<InvalidOperationException>(
+                () => NativeBuilder.ResolveRuntimeAsset(fixture.Root, "test.Entry", "Link/other.txt"));
+            Assert.Contains("crosses a link", linked.Message);
+        }
+        finally
+        {
+            Directory.Delete(link);
+        }
+    }
+
+    [Fact]
     public async Task ReleaseServerArchivesMatchingSymbolsBeforeReplacingPackage()
     {
         if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
@@ -127,7 +183,10 @@ public sealed class NativeBuildTests
         var target = fixture.Targets["Targets/Test.Target.json"];
         target["outputKind"] = "Executable";
         target["type"] = "Server";
-        var entry = fixture.Module("Entry");
+        var entry = fixture.Module("Entry", settings: """RuntimeAssets = ["Config/settings.txt"],""");
+        var config = Path.Combine(fixture.Root, "Assets", "Config");
+        Directory.CreateDirectory(config);
+        File.WriteAllText(Path.Combine(config, "settings.txt"), "runtime settings");
         var source = Path.Combine(Path.GetDirectoryName(entry)!, "Private", "Entry.cpp");
         File.WriteAllText(source, """
             int main()
@@ -164,6 +223,7 @@ public sealed class NativeBuildTests
         var custom = Path.Combine(artifacts, "Custom output");
         Assert.Equal(0, (await Package(custom)).Linked);
         Assert.Equal(Hash(deployed), Hash(Path.Combine(custom, binary)));
+        Assert.Equal("runtime settings", File.ReadAllText(Path.Combine(custom, "test.Entry", "Assets", "Config", "settings.txt")));
         Assert.Equal(archive, Assert.Single(Directory.GetDirectories(symbols)));
 
         // A damaged archive must not silently accompany a newly published package.

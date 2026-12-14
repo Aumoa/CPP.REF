@@ -72,6 +72,12 @@ and compiles scene and material data for all players. The sample uses one shared
 mesh, an Amber material and the built-in Lit shader compiled for each backend.
 An empty scene list still allows `Configure` to populate a fresh scene.
 
+Declare module runtime files relative to the owning project's `Assets/` directory.
+For example, `RuntimeAssets = ["Config/settings.txt"]` copies a loose file to
+`Assets/Config/settings.txt` beside the desktop executable. Convert existing
+module-relative entries by dropping the entire prefix through `Assets/`.
+Absolute paths, parent components, filesystem links and nested projects are rejected.
+
 Mobile Engine games can declare additional registered assets under `RuntimeAssets`.
 Loose runtime files, managed startup and Script Actors are unsupported. MobileSmokeApp
 omits Engine and has no game content. iOS device signing remains a separate step.
