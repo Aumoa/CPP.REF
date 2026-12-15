@@ -641,6 +641,7 @@ and mapping on adjacent meshes that should move together.
 | `roughness`, `RefractionStrength` | Standard Material roughness and the multiplier for refractive offset or ray index contrast. Zero refraction uses the undistorted opaque snapshot. |
 | `CausticsStrength`, `CausticsDepth` | Multiplier and maximum vertical depth for the projected light pattern. The scene directional light illuminates the pattern. |
 | `FoamColor`, `FoamStrength`, `FoamWidth` | Linear RGB with alpha, a coverage multiplier in [0, 1], and the radius of a search on the water surface in world units. Strength changes coverage within the footprint. Zero strength or width turns off the effect. |
+| `FoamMode` | `0` uses the original screen-depth search (default), `1` checks the height of the opaque surface, `2` traces contacts when a ray scene is available and otherwise uses mode `1`, and `3` disables foam. |
 | `TimeScale`, `PhaseOffsetSeconds` | Playback rate and an additive offset in seconds. Set rate to zero to hold the specified phase for comparisons. |
 
 The material uses the current directional light, sky and Reflection setting.
@@ -666,11 +667,19 @@ transmission, then blends from shallow to deep tint by that coverage.
 The layer has no bottom-depth lookup, foam, caustics or recursive rays.
 The remaining weight continues along the original ray.
 
-Contact foam uses the opaque snapshot in both modes. The footprint search
-projects onto that image so resolution, silhouette occlusion and grazing angles
-can affect the visible width and coverage. A wide footprint can follow the
-projected silhouette of overhanging geometry. Tune foam with the intended
-viewing angles and target resolution.
+The original contact foam search projects a world-space footprint into the
+opaque depth snapshot, so a wide footprint can follow the projected silhouette
+of overhanging geometry. Height-checked foam reconstructs positions from the
+same snapshot and accepts surfaces close to the displaced water's local
+tangent. Both screen-space modes depend on visible opaque depth.
+
+Ray-traced contact foam finds nearby opaque geometry along the displaced water's
+local tangent, using up to eight short rays per shaded water pixel. It shares
+the geometry already available for ray-traced transparency or raster water
+with inline ray-traced reflections. It excludes translucent geometry and
+overlays. This is a local contact search, with coverage that depends on the ray
+directions and surface curvature. Both new modes preserve the same color,
+strength and width settings.
 
 A calm lake Material at four world units per UV can use these values.
 

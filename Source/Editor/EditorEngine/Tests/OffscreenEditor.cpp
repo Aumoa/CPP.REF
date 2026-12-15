@@ -4257,6 +4257,52 @@ namespace
         }
         std::cout << "Built-in water plays, previews, refracts and shades independent materials.\n";
 
+        // A suspended box overlaps the water in the tilted camera's view but never touches it.
+        addMesh(box, Vector3f(2.05f, 0.64f, 0.0f), Vector3f(0.80f, 0.42f, 0.80f))->SetMaterial(ground);
+        auto contact = pool;
+        set(contact, "RefractionStrength", {0.0f});
+        set(contact, "FoamWidth", {0.28f});
+        const auto renderFoam = [&]
+        {
+            lakeMaterial->SetSurface(shader, contact, prototype->GetReflectance());
+            poolMaterial->SetSurface(shader, contact, prototype->GetReflectance());
+            return renderer.RenderOffscreen(capture(oblique));
+        };
+        for (const auto method : {TransparencyMethod::Rasterized, TransparencyMethod::RayTraced})
+        {
+            if (method == TransparencyMethod::RayTraced && !renderer.SupportsRayTracing())
+            {
+                continue;
+            }
+
+            settings.Transparency = method;
+            set(contact, "FoamMode", {0.0f});
+            set(contact, "FoamStrength", {0.0f});
+            const auto none = renderFoam();
+            set(contact, "FoamStrength", {0.9f});
+            const auto legacy = renderFoam();
+            set(contact, "FoamMode", {1.0f});
+            const auto heightChecked = renderFoam();
+            set(contact, "FoamMode", {2.0f});
+            const auto traced = renderFoam();
+            set(contact, "FoamMode", {3.0f});
+            Require(renderFoam() == none, "Water foam off changed the water color.");
+
+            const auto legacyOverhang = pixelsChanged(none, legacy, 72, 118);
+            const auto checkedOverhang = pixelsChanged(none, heightChecked, 72, 118);
+            const auto tracedOverhang = pixelsChanged(none, traced, 72, 118);
+            const auto checkedContact = pixelsChanged(none, heightChecked, 23, 56);
+            const auto tracedContact = pixelsChanged(none, traced, 23, 56);
+            std::cout << "Water foam mode pixels (legacy/height/RT overhang, height/RT contact): "
+                << legacyOverhang << " / " << checkedOverhang << " / " << tracedOverhang << ", "
+                << checkedContact << " / " << tracedContact << '\n';
+            Require(legacyOverhang > 8 && checkedOverhang == 0 && tracedOverhang == 0 &&
+                checkedContact > 8 && tracedContact > 8,
+                "Water foam did not remove the false overhang while keeping actual contacts.");
+            Require((traced == heightChecked) == (method == TransparencyMethod::Rasterized),
+                "Water foam did not use its ray path or its screen-space fallback as expected.");
+        }
+
         if (!renderer.SupportsRayTracing())
         {
             return;

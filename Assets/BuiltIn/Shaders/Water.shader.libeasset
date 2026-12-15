@@ -38,6 +38,7 @@
         "FoamStrength": { "type": "Float", "default": 0 },
         "FoamWidth": { "type": "Float", "default": 0.1 },
         "TimeScale": { "type": "Float", "default": 1 },
-        "PhaseOffsetSeconds": { "type": "Float", "default": 0 }
+        "PhaseOffsetSeconds": { "type": "Float", "default": 0 },
+        "FoamMode": { "type": "Float", "default": 0 }
     }
 }
