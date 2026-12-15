@@ -6,6 +6,22 @@ namespace BuildTool.Tests;
 public sealed class BuildProgressTests
 {
     [Fact]
+    public async Task CompletionCounterUsesTheWidthOfTheTotal()
+    {
+        using var output = new StringWriter();
+        var progress = new BuildProgress(845, output);
+        for (var completed = 0; completed < 100; ++completed)
+        {
+            await progress.RunAsync("Compile", "Example.cpp", () => Task.FromResult(""));
+        }
+
+        var lines = output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.StartsWith("[  1/845] Compile ", lines[0]);
+        Assert.StartsWith("[ 99/845] Compile ", lines[98]);
+        Assert.StartsWith("[100/845] Compile ", lines[99]);
+    }
+
+    [Fact]
     public async Task ParallelActionsReportCompletionOrderWithTheirDiagnostics()
     {
         using var output = new StringWriter();
