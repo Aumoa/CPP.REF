@@ -2308,6 +2308,35 @@ namespace
         Require(leaf->GetParent() == box, "Undo did not restore the nested parent.");
         ReplayEdit(engine, Key::Y);
         Require(leaf->GetParent() == camera, "Redo did not restore the promoted parent.");
+
+        const auto moveBeforeBox = Drag(MouseButton::Left, 100, kLeafY, 0, 83 - kLeafY);
+        const auto linePreview = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, std::span(moveBeforeBox).first<2>());
+        const auto line = (82 * kWidth + 60) * 4;
+        Require(camera->GetChild(0) == box && linePreview[line + 1] > 200 && linePreview[line + 2] > 200,
+            "Outliner did not draw an insertion line before moving the Actor.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, std::span(moveBeforeBox).last<1>());
+        Require(camera->GetChild(0) == leaf && camera->GetChild(1) == box,
+            "Dropping on the top edge did not reorder the siblings.");
+        ReplayEdit(engine, Key::Z);
+        Require(camera->GetChild(0) == box && camera->GetChild(1) == leaf,
+            "Undo did not restore sibling order.");
+        ReplayEdit(engine, Key::Y);
+        Require(camera->GetChild(0) == leaf && camera->GetChild(1) == box,
+            "Redo did not restore sibling order.");
+
+        const auto scenePath = std::filesystem::path("Assets") / "OutlinerOrderProbe.libeasset";
+        std::filesystem::create_directories(scenePath.parent_path());
+        SaveScene(scenePath, *scene);
+        const auto restored = LoadScene(scenePath, *scene->GetAssets());
+        std::filesystem::remove(scenePath);
+        std::filesystem::remove(GetAssetMetadataPath(scenePath));
+        const auto restoredCamera = restored->FindActorByName(ScriptText{camera->GetName()});
+        Require(restoredCamera && restoredCamera->GetChildCount() == 2 &&
+            restoredCamera->GetChild(0)->GetName() == leaf->GetName() &&
+            restoredCamera->GetChild(1)->GetName() == box->GetName(),
+            "Saving and reopening the scene lost sibling order.");
+        ReplayEdit(engine, Key::Z);
+
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
             Drag(MouseButton::Left, 100, kLeafY, -76, 0));
         Require(!leaf->GetParent(), "Dropping at root indentation did not detach the child.");
@@ -2344,6 +2373,27 @@ namespace
         Require(box->GetParent() == camera, "Undo did not restore the parent after an edge drop.");
         ReplayEdit(engine, Key::Y);
         Require(!box->GetParent(), "Redo did not detach the child after an edge drop.");
+
+        const auto firstActor = [&]
+        {
+            const Actor* first = nullptr;
+            scene->ForEachActor([&](const Actor& actor)
+            {
+                if (!first)
+                {
+                    first = &actor;
+                }
+            });
+            return first;
+        };
+        Require(firstActor() == box.Get(), "The edge drop did not place the detached Actor before the root.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Drag(MouseButton::Left, 100, kCameraY, 0, 102 - kCameraY));
+        Require(firstActor() == camera.Get(), "Dropping on the bottom edge did not reorder roots.");
+        ReplayEdit(engine, Key::Z);
+        Require(firstActor() == box.Get(), "Undo did not restore root order.");
+        ReplayEdit(engine, Key::Y);
+        Require(firstActor() == camera.Get(), "Redo did not restore root order.");
 
         Capture(engine, "menu", Click(MouseButton::Right, 24, 92));
         Require(scene->ContainsActor(box), "Opening the context menu changed the scene.");

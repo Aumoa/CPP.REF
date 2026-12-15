@@ -186,8 +186,31 @@ namespace libe
 
     void Actor::SetParent(const SharedPtr<Actor>& parent)
     {
-        if (parent == GetParent())
+        if (parent != GetParent())
         {
+            SetParentAt(parent, std::numeric_limits<std::size_t>::max());
+        }
+    }
+
+    void Actor::SetParentAt(const SharedPtr<Actor>& parent, std::size_t position)
+    {
+        if (parent && parent == GetParent())
+        {
+            auto& children = parent->m_children;
+            const auto current = std::ranges::find_if(children, [this](const WeakPtr<Actor>& child)
+            {
+                return child.Lock().Get() == this;
+            });
+            check(current != children.end());
+            const auto target = children.begin() + std::min(position, children.size() - 1);
+            if (current < target)
+            {
+                std::rotate(current, current + 1, target + 1);
+            }
+            else if (current > target)
+            {
+                std::rotate(target, current, current + 1);
+            }
             return;
         }
         if (parent)
@@ -203,7 +226,8 @@ namespace libe
                     throw std::invalid_argument("An Actor cannot be parented to itself or a descendant.");
                 }
             }
-            parent->m_children.emplace_back(AsRef());
+            auto& children = parent->m_children;
+            children.emplace(children.begin() + std::min(position, children.size()), AsRef());
         }
 
         DetachFromParent();

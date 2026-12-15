@@ -101,6 +101,8 @@ namespace libe
         // Actors must belong to the same scene. Reparenting preserves the local transform.
         LIBEFUNCTION()
         void SetParent(const SharedPtr<Actor>& parent);
+        // Position is the final child index; positions beyond the end append. A null parent detaches.
+        void SetParentAt(const SharedPtr<Actor>& parent, std::size_t position);
         LIBEFUNCTION(Property)
         int GetChildCount() const noexcept;
         LIBEFUNCTION()

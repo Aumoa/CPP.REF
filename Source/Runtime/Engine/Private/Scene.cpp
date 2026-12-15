@@ -433,7 +433,49 @@ namespace libe
         auto ordered = SnapshotActors();
         ordered.insert(ordered.begin() + std::min(position, ordered.size()), actor.AsPtr());
         AddActor(actor);
+        ApplyActorOrder(ordered);
+    }
 
+    void Scene::MoveActorTo(const SharedRef<Actor>& actor, std::size_t position)
+    {
+        const auto lifetime = BorrowLifetime();
+        if (!ContainsActor(actor.AsPtr()))
+        {
+            throw std::invalid_argument("Only a live member of this Scene can be moved.");
+        }
+
+        auto& slots = m_state->Slots;
+        auto index = actor->m_sceneIndex;
+        std::size_t target = 0;
+        position = std::min(position, m_state->ActorCount - 1);
+        for (;; ++target)
+        {
+            if (slots[target].Value && !slots[target].IsPendingDestroy && position-- == 0)
+            {
+                break;
+            }
+        }
+
+        const auto advance = [target](std::size_t next)
+        {
+            return next < target ? next + 1 : next - 1;
+        };
+        for (auto next = static_cast<std::size_t>(index); next != target;)
+        {
+            next = advance(next);
+            auto& slot = slots[next];
+            if (slot.Value && !slot.IsPendingDestroy)
+            {
+                slot.Value->m_sceneIndex = index;
+                std::swap(slots[index], slot);
+                index = static_cast<uint32_t>(next);
+                actor->m_sceneIndex = index;
+            }
+        }
+    }
+
+    void Scene::ApplyActorOrder(std::span<const SharedPtr<Actor>> ordered) noexcept
+    {
         std::size_t next = 0;
         for (auto& slot : m_state->Slots)
         {

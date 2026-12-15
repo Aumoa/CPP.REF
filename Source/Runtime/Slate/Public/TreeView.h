@@ -26,6 +26,22 @@ namespace libe
             std::optional<std::array<float, 4>> Background;
         };
 
+        enum class DropZone
+        {
+            Before,
+            On,
+            After,
+        };
+
+        struct DropTarget
+        {
+            std::optional<std::size_t> Item;
+            DropZone Zone = DropZone::On;
+            uint32_t Depth = 0;
+
+            bool operator==(const DropTarget&) const = default;
+        };
+
         explicit TreeView(std::shared_ptr<FontFace> font,
             std::span<const std::shared_ptr<FontFace>> fallbackFonts = {}, float topPadding = 0);
 
@@ -35,6 +51,7 @@ namespace libe
         void SetItemText(std::size_t item, String text);
         void SetSelectedItem(std::optional<std::size_t> item) noexcept;
         void SetMarkedItem(std::optional<std::size_t> item) noexcept;
+        void SetDropIndicator(std::optional<DropTarget> target) noexcept;
         std::optional<std::size_t> GetSelectedItem() const noexcept;
         std::optional<std::size_t> GetParentItem(std::size_t item) const noexcept;
         std::optional<std::size_t> GetAdjacentItem(std::optional<std::size_t> item, bool forward) const noexcept;
@@ -45,6 +62,9 @@ namespace libe
 
         // Pointer positions use output pixels. Row bounds and indentation use local logical units.
         std::optional<std::size_t> HitTest(float x, float y) const noexcept;
+        // Outside the rows' area returns nullopt. Empty space has a target with no item.
+        // The host validates the target and applies the model change.
+        std::optional<DropTarget> FindDropTarget(float x, float y) const noexcept;
         bool ToggleDisclosureAt(float x, float y);
         SlateRect GetVisibleItemRect(std::size_t item) const noexcept;
         uint32_t GetDepthAt(std::size_t item, float x) const noexcept;
@@ -78,7 +98,7 @@ namespace libe
         std::vector<std::size_t> m_visible;
         mutable std::vector<SharedPtr<TextBlock>> m_labels;
         std::optional<std::size_t> m_selected;
-        std::optional<std::size_t> m_marked;
+        std::optional<DropTarget> m_dropIndicator;
         std::size_t m_first = 0;
     };
 }

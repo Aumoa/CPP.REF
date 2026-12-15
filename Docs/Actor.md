@@ -27,13 +27,14 @@ or clearing a parent keeps those local values. Both Actors must be live members
 of the same Scene. Parenting to self or a descendant throws before changing
 either link. C# exposes `Parent`, `ChildCount`, and zero-based `GetChild(index)`.
 Outliner displays descendants under their parents. Drag an Actor onto another
-Actor's row center to make it a child. Drop at its top or bottom edge to use
-the same parent as that Actor. Dropping at the current parent's edge promotes
-the child out of that hierarchy. The scene name and empty Outliner space move
-it to the root. A row's left indentation also targets that hierarchy level.
-The prospective parent is marked while dragging.
-Esc cancels the drag, and Undo/Redo replays
-the completed parent change and its local Transform adjustment as one edit.
+Actor's row center to make it a child. The top and bottom edges show an
+insertion line and place the dragged Actor before or after that row, under
+the same parent as the row. This also works for root Actors. Dropping at the
+current parent's edge promotes the child out of that hierarchy. The scene name
+and empty Outliner space move it to the root. A row's left indentation also
+targets a shallower parent. The prospective parent is marked while dragging.
+Esc cancels the drag. Undo/Redo replays the parent, order and local Transform
+as one edit. Saving the scene preserves root and sibling order.
 Editor parent changes, including **Set Parent…**, preserve world position,
 quaternion rotation and world-axis lengths. When the new local matrix is
 representable as TRS, its full world matrix is preserved. Rotated nonuniform

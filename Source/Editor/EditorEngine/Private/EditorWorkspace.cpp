@@ -2724,7 +2724,7 @@ namespace libe
                 m_sceneView->ResetGizmo();
                 const auto scene = m_gameScene.Lock();
                 const auto actorCount = scene ? scene->GetActorCount() : 0;
-                const auto parentRevision = m_sceneEdits.GetParentRevision();
+                const auto hierarchyRevision = m_sceneEdits.GetHierarchyRevision();
                 try
                 {
                     if (redo)
@@ -2740,7 +2740,7 @@ namespace libe
                 {
                     ReportSceneError(u"Edit history could not be applied. See the editor log.", error);
                 }
-                if (scene && (scene->GetActorCount() != actorCount || m_sceneEdits.GetParentRevision() != parentRevision))
+                if (scene && (scene->GetActorCount() != actorCount || m_sceneEdits.GetHierarchyRevision() != hierarchyRevision))
                 {
                     RebuildOutliner(*scene);
                     if (const auto item = FindOutlinerItem(m_selection.GetActor()))
@@ -4931,7 +4931,8 @@ namespace libe
             struct OutlinerDrop
             {
                 SharedPtr<Actor> Parent;
-                std::size_t Row;
+                SharedPtr<Actor> Sibling;
+                TreeView::DropTarget Indicator;
             };
 
             std::optional<OutlinerDrop> FindOutlinerDrop(const Actor& child, float x, float y) const
@@ -4943,72 +4944,81 @@ namespace libe
                 }
 
                 const auto& tree = outliner.GetTree();
-                const auto point = tree->GetGeometry().RootToLocal(SlatePoint
+                const auto target = tree->FindDropTarget(x, y);
+                if (!target)
                 {
-                    x, y,
-                });
-                const auto previous = child.GetParent();
-                if (const auto item = tree->HitTest(x, y); item && *item != 0)
+                    return std::nullopt;
+                }
+
+                SharedPtr<Actor> parent;
+                SharedPtr<Actor> sibling;
+                if (target->Item && *target->Item != 0)
                 {
-                    auto parent = m_actors[*item - 1].Lock();
-                    if (!parent || parent->GetScene() != child.GetScene())
+                    auto row = *target->Item;
+                    const auto actor = m_actors[row - 1].Lock();
+                    if (!actor || actor->GetScene() != child.GetScene())
                     {
                         return std::nullopt;
                     }
-                    const auto rect = tree->GetVisibleItemRect(*item);
-                    const float offset = point.Y - rect.Y;
-                    const bool sibling = offset < 5.0f || offset >= rect.Height - 5.0f;
-                    const auto depth = std::max(1u, tree->GetDepthAt(*item, x));
-                    auto rowDepth = uint32_t{1};
-                    for (auto ancestor = parent->GetParent(); ancestor; ancestor = ancestor->GetParent())
+                    if (target->Zone == TreeView::DropZone::On)
                     {
-                        ++rowDepth;
-                    }
-                    // The row body attaches to the Actor. Its indentation targets an ancestor level.
-                    if (sibling)
-                    {
-                        parent = parent->GetParent();
-                    }
-                    else if (depth < rowDepth)
-                    {
-                        for (auto remaining = rowDepth - depth + 1; remaining > 0 && parent; --remaining)
+                        // Dropping into the indentation selects a shallower parent.
+                        const auto depth = std::max(1u, target->Depth);
+                        auto rowDepth = uint32_t{1};
+                        for (auto ancestor = actor->GetParent(); ancestor; ancestor = ancestor->GetParent())
                         {
-                            parent = parent->GetParent();
+                            ++rowDepth;
                         }
-                    }
-                    if (parent != previous)
-                    {
-                        auto ancestor = parent;
-                        while (ancestor && ancestor.Get() != &child)
+                        if (depth < rowDepth)
                         {
-                            ancestor = ancestor->GetParent();
-                        }
-                        if (!ancestor)
-                        {
-                            return OutlinerDrop
+                            for (auto n = rowDepth - depth + 1; n != 0; --n)
                             {
-                                .Parent = parent,
-                                .Row = parent ? FindOutlinerItem(parent).value() : 0,
-                            };
+                                row = *tree->GetParentItem(row);
+                            }
+                        }
+                        if (row != 0)
+                        {
+                            parent = m_actors[row - 1].Lock();
                         }
                     }
-                }
-                else if (previous && tree->ContainsPoint(x, y) && point.Y >= kFirstRowTop)
-                {
-                    return OutlinerDrop
+                    else
                     {
-                        .Parent = nullptr,
-                        .Row = 0,
-                    };
+                        if (actor.Get() == &child)
+                        {
+                            return std::nullopt;
+                        }
+                        sibling = actor;
+                        parent = actor->GetParent();
+                    }
                 }
-                return std::nullopt;
+                if (!sibling && parent == child.GetParent())
+                {
+                    return std::nullopt;
+                }
+                for (auto ancestor = parent; ancestor; ancestor = ancestor->GetParent())
+                {
+                    if (ancestor.Get() == &child)
+                    {
+                        return std::nullopt;
+                    }
+                }
+
+                return OutlinerDrop
+                {
+                    .Parent = parent,
+                    .Sibling = sibling,
+                    .Indicator = sibling ? *target : TreeView::DropTarget
+                    {
+                        .Item = parent ? FindOutlinerItem(parent) : std::optional<std::size_t>(0),
+                    },
+                };
             }
 
             void PreviewOutlinerDrop(float x, float y)
             {
                 const auto child = m_outlinerDrag->Child.Lock();
                 const auto drop = child ? FindOutlinerDrop(*child, x, y) : std::nullopt;
-                m_outlinerRegion->GetTree()->SetMarkedItem(drop ? std::optional(drop->Row) : std::nullopt);
+                m_outlinerRegion->GetTree()->SetDropIndicator(drop ? std::optional(drop->Indicator) : std::nullopt);
             }
 
             bool HandleOutlinerDrag(const PlatformEvent& event, InputCapture& capture)
@@ -5072,7 +5082,8 @@ namespace libe
                         const auto drop = FindOutlinerDrop(*child, static_cast<float>(button->X), static_cast<float>(button->Y));
                         if (drop)
                         {
-                            ChangeActorParent(child.AsRef(), drop->Parent);
+                            ChangeActorParent(child.AsRef(), drop->Parent, drop->Sibling,
+                                drop->Indicator.Zone == TreeView::DropZone::After);
                         }
                     }
                 }
@@ -5089,12 +5100,13 @@ namespace libe
                 if (m_outlinerDrag)
                 {
                     m_outlinerDrag.reset();
-                    m_outlinerRegion->GetTree()->SetMarkedItem(std::nullopt);
+                    m_outlinerRegion->GetTree()->SetDropIndicator(std::nullopt);
                     m_editorClick = false;
                 }
             }
 
-            void ChangeActorParent(const SharedRef<Actor>& child, const SharedPtr<Actor>& parent)
+            void ChangeActorParent(const SharedRef<Actor>& child, const SharedPtr<Actor>& parent,
+                const SharedPtr<Actor>& sibling = nullptr, bool afterSibling = false)
             {
                 const auto scene = m_gameScene.Lock();
                 if (!scene || m_playScene || !scene->ContainsActor(child))
@@ -5104,7 +5116,7 @@ namespace libe
 
                 try
                 {
-                    if (m_sceneEdits.SetActorParent(child, parent))
+                    if (m_sceneEdits.SetActorParent(child, parent, sibling, afterSibling))
                     {
                         RebuildOutliner(*scene);
                         SelectActor(child.AsPtr());
@@ -5112,7 +5124,7 @@ namespace libe
                 }
                 catch (const std::exception& error)
                 {
-                    ReportSceneError(u"Actor parent could not be changed. See the editor log.", error);
+                    ReportSceneError(u"Actor hierarchy could not be changed. See the editor log.", error);
                 }
             }
 

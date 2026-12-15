@@ -121,6 +121,15 @@ WithGeometry binds the context to a widget geometry and its logical layout origi
 
 Widget.ContainsPoint, ContainsRect and RootToLayout provide shared clip-aware hit testing and logical-coordinate conversion. ListView, Splitter, tabs, Outliner rows, Project Browser controls and Properties field/action lookup use these contracts. Project Browser's detached internal widgets inherit their owner geometry through ArrangeGeometry with a logical layout origin. Generalized event routing remains future work.
 
+### TreeView drop targets
+
+Pass output-pixel coordinates to `TreeView::FindDropTarget` during a drag.
+It reports the hovered item, its indentation depth at the pointer and the
+`Before`, `On` or `After` zone. An empty item identifies space below the rows.
+The host owns drag capture and model rules. Pass the accepted target to
+`SetDropIndicator` for a row marker or insertion line and clear it on cancel
+or release. Recompute the target after scrolling and on release.
+
 ## Partial paint caching
 
 Use Widget.PaintTree as the cached tree entry point. Paint is the uncached virtual content hook; PaintOverlay records decorations after children. Splitter uses the overlay hook for its handle. The traversal preserves Panel child insertion order.

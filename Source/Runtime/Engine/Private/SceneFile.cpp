@@ -888,12 +888,20 @@ namespace libe
         bool hasHierarchy = false;
         bool hasReflectedComponents = false;
         std::map<const Actor*, std::size_t> indices;
+        // The existing scene formats reconstruct siblings in file order. Use each
+        // parent's child order in its occupied slots, keeping roots in scene order.
+        std::map<const Actor*, std::size_t> nextChild;
+        std::map<const Actor*, const Actor*> fileActors;
         scene.ForEachActor([&](const Actor& actor)
         {
-            indices.emplace(&actor, indices.size());
+            const auto parent = actor.GetParent();
+            const auto* fileActor = parent ? parent->GetChildren()[nextChild[parent.Get()]++].Lock().Get() : &actor;
+            fileActors.emplace(&actor, fileActor);
+            indices.emplace(fileActor, indices.size());
         });
-        scene.ForEachActor([&](const Actor& actor)
+        scene.ForEachActor([&](const Actor& slot)
         {
+            const auto& actor = *fileActors.at(&slot);
             try
             {
                 const auto* managedType = actor.GetManagedType();

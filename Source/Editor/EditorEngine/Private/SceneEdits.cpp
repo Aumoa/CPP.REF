@@ -10,6 +10,7 @@
 #include "Type.h"
 #include <algorithm>
 #include <stdexcept>
+#include <limits>
 #include <typeindex>
 #include <unordered_map>
 #include <unordered_set>
@@ -126,6 +127,7 @@ namespace libe
         std::vector<ComponentState> Components;
         std::optional<ObjectId> Parent;
         std::size_t Position = 0;
+        std::size_t SiblingPosition = 0;
     };
 
     namespace
@@ -143,6 +145,17 @@ namespace libe
             {
                 throw std::runtime_error("The object type has no factory for edit history.");
             }
+        }
+
+        std::size_t GetChildPosition(const Actor& parent, const Actor& child)
+        {
+            const auto children = parent.GetChildren();
+            const auto entry = std::ranges::find_if(children, [&child](const WeakPtr<Actor>& entry)
+            {
+                return entry.Lock().Get() == &child;
+            });
+            check(entry != children.end());
+            return static_cast<std::size_t>(entry - children.begin());
         }
 
         std::size_t GetActorPosition(const Scene& scene, const Actor& actor)
@@ -238,6 +251,7 @@ namespace libe
         if (const auto parent = actor.GetParent())
         {
             state.Parent = GetId(parent.AsRef());
+            state.SiblingPosition = GetChildPosition(*parent, actor);
         }
         return state;
     }
@@ -315,14 +329,21 @@ namespace libe
                     Restore(*actor, state.Value);
                     scene->AddActorAt(actor, state.Position);
                 }
+                std::vector<const ActorState*> children;
                 for (const auto& state : states)
                 {
                     if (state.Parent)
                     {
-                        const auto parent = actors.find(*state.Parent);
-                        actors.at(state.Id)->SetParent(parent == actors.end() ?
-                            static_pointer_cast<Actor>(Resolve(*state.Parent)) : parent->second.AsPtr());
+                        children.push_back(&state);
                     }
+                }
+                std::ranges::sort(children, {}, &ActorState::SiblingPosition);
+                for (const auto* state : children)
+                {
+                    const auto parent = actors.find(*state->Parent);
+                    actors.at(state->Id)->SetParentAt(parent == actors.end() ?
+                        static_pointer_cast<Actor>(Resolve(*state->Parent)) : parent->second.AsPtr(),
+                        state->SiblingPosition);
                 }
             }
             catch (...)
@@ -428,18 +449,43 @@ namespace libe
         return true;
     }
 
-    bool SceneEdits::SetActorParent(const SharedRef<Actor>& actor, const SharedPtr<Actor>& parent)
+    bool SceneEdits::SetActorParent(const SharedRef<Actor>& actor, const SharedPtr<Actor>& parent,
+        const SharedPtr<Actor>& sibling, bool afterSibling)
     {
+        constexpr auto kAppend = std::numeric_limits<std::size_t>::max();
         const auto previous = actor->GetParent();
-        if (parent == previous)
+        const bool changesParent = parent != previous;
+        if ((!changesParent && !sibling) || sibling.Get() == actor.Get())
         {
             return false;
         }
+
+        const auto* scene = actor->GetScene();
+        const bool changesSceneOrder = sibling && !parent;
+        const auto oldScenePosition = changesSceneOrder ? GetActorPosition(*scene, *actor) : 0;
+        auto newScenePosition = oldScenePosition;
+        const auto oldChildPosition = previous ? GetChildPosition(*previous, *actor) : kAppend;
+        auto newChildPosition = kAppend;
+        if (sibling && parent)
+        {
+            const auto siblingPosition = GetChildPosition(*parent, *sibling);
+            newChildPosition = siblingPosition + afterSibling - (!changesParent && oldChildPosition < siblingPosition);
+        }
+        else if (changesSceneOrder)
+        {
+            const auto siblingPosition = GetActorPosition(*scene, *sibling);
+            newScenePosition = siblingPosition + afterSibling - (oldScenePosition < siblingPosition);
+        }
+        if (!changesParent && oldChildPosition == newChildPosition && oldScenePosition == newScenePosition)
+        {
+            return false;
+        }
+
         const auto id = GetId(actor);
         const auto from = previous ? std::optional(GetId(previous.AsRef())) : std::nullopt;
         const auto to = parent ? std::optional(GetId(parent.AsRef())) : std::nullopt;
         const auto before = actor->GetTransform();
-        const auto after = GetReparentedTransform(*actor, parent);
+        const auto after = changesParent ? GetReparentedTransform(*actor, parent) : before;
         return m_history.Execute(EditHistory::Scope::Scene,
         {
             EditHistory::Change
@@ -448,22 +494,30 @@ namespace libe
                 {
                     return Resolve(id) && (!from || Resolve(*from)) && (!to || Resolve(*to));
                 },
-                .Apply = [this, id, from, to, before, after](bool redo)
+                .Apply = [this, id, from, to, before, after, changesParent, changesSceneOrder,
+                    oldChildPosition, newChildPosition, oldScenePosition, newScenePosition](bool redo)
                 {
                     const auto parentId = redo ? to : from;
                     const auto target = parentId ? static_pointer_cast<Actor>(Resolve(*parentId)) : nullptr;
                     const auto actor = static_pointer_cast<Actor>(Resolve(id));
-                    actor->SetParent(target);
-                    actor->SetTransform(redo ? after : before);
-                    ++m_parentRevision;
+                    actor->SetParentAt(target, redo ? newChildPosition : oldChildPosition);
+                    if (changesSceneOrder)
+                    {
+                        actor->GetScene()->MoveActorTo(actor.AsRef(), redo ? newScenePosition : oldScenePosition);
+                    }
+                    if (changesParent)
+                    {
+                        actor->SetTransform(redo ? after : before);
+                    }
+                    ++m_hierarchyRevision;
                 },
             },
         });
     }
 
-    std::size_t SceneEdits::GetParentRevision() const noexcept
+    std::size_t SceneEdits::GetHierarchyRevision() const noexcept
     {
-        return m_parentRevision;
+        return m_hierarchyRevision;
     }
 
     void SceneEdits::AddComponent(Actor& actor, const Type& type)

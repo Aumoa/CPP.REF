@@ -16,6 +16,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 #include "Scene.generated.h"
@@ -61,6 +62,8 @@ namespace libe
         LIBEFUNCTION()
         SharedPtr<Actor> FindActorByName(const ScriptText& name);
         void AddActorAt(const SharedRef<Actor>& actor, std::size_t position);
+        // Move a live member to a final index in ForEachActor order, without changing its parent.
+        void MoveActorTo(const SharedRef<Actor>& actor, std::size_t position);
 
         template<class ActorType = Actor, class... Arguments>
             requires std::derived_from<ActorType, Actor> && std::constructible_from<ActorType, Arguments...>
@@ -170,6 +173,7 @@ namespace libe
         void EnsureCanCreate() const;
         virtual void OnDestroy() noexcept override;
         std::vector<SharedPtr<Actor>> SnapshotActors() const;
+        void ApplyActorOrder(std::span<const SharedPtr<Actor>> ordered) noexcept;
         void FlushPending() const noexcept;
 
         std::unique_ptr<State> m_state;

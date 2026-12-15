@@ -41,7 +41,7 @@ namespace libe
         m_parents = std::move(parents);
         m_collapsed = std::move(collapsed);
         m_selected.reset();
-        m_marked.reset();
+        m_dropIndicator.reset();
         RebuildVisibleItems();
     }
 
@@ -65,9 +65,17 @@ namespace libe
 
     void TreeView::SetMarkedItem(std::optional<std::size_t> item) noexcept
     {
-        if (m_marked != item)
+        SetDropIndicator(item ? std::optional(DropTarget
         {
-            m_marked = item;
+            .Item = item,
+        }) : std::nullopt);
+    }
+
+    void TreeView::SetDropIndicator(std::optional<DropTarget> target) noexcept
+    {
+        if (m_dropIndicator != target)
+        {
+            m_dropIndicator = target;
             InvalidatePaint();
         }
     }
@@ -190,6 +198,43 @@ namespace libe
         return row < m_visible.size() ? std::optional(m_visible[row]) : std::nullopt;
     }
 
+    std::optional<TreeView::DropTarget> TreeView::FindDropTarget(float x, float y) const noexcept
+    {
+        const auto point = GetGeometry().RootToLocal(SlatePoint
+        {
+            x, y,
+        });
+        if (!ContainsPoint(x, y) || point.Y < m_topPadding)
+        {
+            return std::nullopt;
+        }
+
+        const auto item = HitTest(x, y);
+        if (!item)
+        {
+            return DropTarget();
+        }
+
+        const auto rect = GetVisibleItemRect(*item);
+        const auto offset = point.Y - rect.Y;
+        constexpr float kEdgeHeight = 5;
+        auto zone = DropZone::On;
+        if (offset < kEdgeHeight)
+        {
+            zone = DropZone::Before;
+        }
+        else if (offset >= rect.Height - kEdgeHeight)
+        {
+            zone = DropZone::After;
+        }
+        return DropTarget
+        {
+            .Item = item,
+            .Zone = zone,
+            .Depth = GetDepthAt(*item, x),
+        };
+    }
+
     bool TreeView::ToggleDisclosureAt(float x, float y)
     {
         const auto item = HitTest(x, y);
@@ -291,12 +336,29 @@ namespace libe
                     0, top, size.Width, kRowHeight,
                 }, m_selected == index ? kSelectionColor : *item.Background);
             }
-            if (m_marked == index)
+            if (m_dropIndicator && m_dropIndicator->Item == index)
             {
-                fill(SlateRect
+                if (m_dropIndicator->Zone == DropZone::On)
                 {
-                    0, top, 3, kRowHeight,
-                }, kMarkColor);
+                    fill(SlateRect
+                    {
+                        0, top, 3, kRowHeight,
+                    }, kMarkColor);
+                }
+                else
+                {
+                    constexpr float kLineHeight = 2;
+                    const auto left = GetDisclosureX(index);
+                    auto edge = top;
+                    if (m_dropIndicator->Zone == DropZone::After)
+                    {
+                        edge += kRowHeight - kLineHeight;
+                    }
+                    fill(SlateRect
+                    {
+                        left, edge, size.Width - left, kLineHeight,
+                    }, kMarkColor);
+                }
             }
 
             const auto disclosureX = GetDisclosureX(index);
