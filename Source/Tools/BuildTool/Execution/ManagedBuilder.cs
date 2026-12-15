@@ -13,6 +13,9 @@ internal sealed record ManagedBuildAction(string Output, string[] Inputs, string
 
 internal static class ManagedBuilder
 {
+    // Bump for managed compilation changes that are not reflected in the signature or tracked inputs.
+    private const string ManagedCompilerCacheVersion = "Roslyn managed v1";
+
     public static async Task<ManagedBuildAction[]> PlanAsync(EvaluatedProject project, EvaluatedConfiguration configuration,
         IEnumerable<EvaluatedModule> selected, CancellationToken cancellationToken, List<string>? packageFiles = null,
         List<string>? packageAssemblies = null)
@@ -43,7 +46,7 @@ internal static class ManagedBuilder
         ManagedBindingGenerator.Generate(project, configuration.Name, selectedPairs.Values);
         var framework = ManagedFramework.Discover();
         var compilerInputs = framework.Paths.Append(typeof(CSharpCompilation).Assembly.Location)
-            .Append(typeof(Microsoft.CodeAnalysis.Compilation).Assembly.Location).Append(typeof(ManagedBuilder).Assembly.Location).ToArray();
+            .Append(typeof(Microsoft.CodeAnalysis.Compilation).Assembly.Location);
         var compilerIdentity = ActionCache.Hash(JsonSerializer.Serialize(await ActionCache.SnapshotAsync(compilerInputs, cancellationToken)));
         var actions = new List<ManagedBuildAction>();
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -101,7 +104,7 @@ internal static class ManagedBuilder
             var symbols = ManagedCompiler.Symbols(pair.Module.Configuration, configuration.TargetType);
             var signature = ActionCache.Hash(JsonSerializer.Serialize(new
             {
-                Compiler = "Roslyn managed v1",
+                Compiler = ManagedCompilerCacheVersion,
                 compilerIdentity,
                 pair.AssemblyName,
                 Configuration = pair.Module.Configuration,

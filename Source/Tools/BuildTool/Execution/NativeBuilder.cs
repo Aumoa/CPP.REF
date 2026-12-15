@@ -11,6 +11,9 @@ internal sealed record BuildResult(int Compiled, int Archived, int Linked, int M
 
 internal static class NativeBuilder
 {
+    // Bump for native compilation changes that are not reflected in the command or tracked inputs.
+    private const string NativeCompilerCacheVersion = "native-v1";
+
     public static async Task<BuildResult> ExecuteAsync(EvaluatedProject project, BuildConfiguration configurationName,
         string operation, string compiler, string? moduleId, int jobs, CancellationToken cancellationToken,
         TextWriter? output = null, string? packageOutput = null, Action<string>? reportPackageStage = null)
@@ -112,6 +115,7 @@ internal static class NativeBuilder
         var installation = await Installation.DiscoverAsync(project.Platform, compiler, cancellationToken, project.Target.OutputKind);
         output.WriteLine($"Toolchain: {installation.Name}");
         var identity = ActionCache.Hash(JsonSerializer.Serialize(await ActionCache.SnapshotAsync(installation.Tools, cancellationToken)));
+        var compilerIdentity = $"{identity}:{NativeCompilerCacheVersion}";
         var selected = new Dictionary<string, EvaluatedModule>(StringComparer.OrdinalIgnoreCase);
 
         void Select(string id)
@@ -182,7 +186,7 @@ internal static class NativeBuilder
 
         // Plan the entire selected dependency closure before running any compiler or linker.
         var candidates = compilation.Select(action => (Action: action,
-            Signature: ActionCache.Signature(action.Command, identity, searchIdentities[action.Module]))).ToArray();
+            Signature: ActionCache.Signature(action.Command, compilerIdentity, searchIdentities[action.Module]))).ToArray();
         var pending = new bool[candidates.Length];
         await Parallel.ForEachAsync(Enumerable.Range(0, candidates.Length), options, async (index, token) =>
         {

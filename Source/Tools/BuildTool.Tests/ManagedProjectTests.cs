@@ -329,7 +329,7 @@ public sealed class ManagedProjectTests
     }
 
     [Fact]
-    public async Task SeparateBuildToolInvocationsReuseManagedOutputs()
+    public async Task SeparateBuildToolInvocationsReuseOutputsAfterToolAssemblyChanges()
     {
         using var fixture = new GenerationFixture();
         Core(fixture);
@@ -342,6 +342,13 @@ public sealed class ManagedProjectTests
         var host = Path.GetFullPath(Path.Combine(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory(),
             "..", "..", "..", OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
         var testAssembly = typeof(ManagedProjectTests).Assembly.Location;
+        var toolDirectory = Path.Combine(artifacts, "TestBuildTool");
+        Directory.CreateDirectory(toolDirectory);
+        foreach (var assembly in Directory.EnumerateFiles(Path.GetDirectoryName(testAssembly)!, "*.dll"))
+        {
+            File.Copy(assembly, Path.Combine(toolDirectory, Path.GetFileName(assembly)));
+        }
+        var toolAssembly = Path.Combine(toolDirectory, Path.GetFileName(typeof(ModuleRules).Assembly.Location));
         async Task<string> BuildAsync()
         {
             var environment = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
@@ -350,12 +357,14 @@ public sealed class ManagedProjectTests
             return await new NativeCommand(host,
             [
                 "exec", "--runtimeconfig", Path.ChangeExtension(testAssembly, ".runtimeconfig.json"),
-                "--depsfile", Path.ChangeExtension(testAssembly, ".deps.json"), typeof(ModuleRules).Assembly.Location,
+                "--depsfile", Path.ChangeExtension(testAssembly, ".deps.json"), toolAssembly,
                 "build", "--project", fixture.Root, "--target", "Test", "--platform", Platform,
                 "--architecture", Architecture, "--configuration", "Debug", "--jobs", "2",
             ], fixture.Root, environment, Utf8Output: true).RunAsync(CancellationToken.None);
         }
         Assert.Contains("2 managed", await BuildAsync());
+        // Change the PE file's content hash without changing executable IL or its dependency paths.
+        await File.AppendAllTextAsync(toolAssembly, "BuildTool assembly cache probe");
         Assert.Contains("0 tasks.", await BuildAsync());
         Assert.False(File.Exists(fixture.SolutionPath));
         Assert.Empty(Directory.EnumerateFiles(fixture.Root, "*.csproj", SearchOption.AllDirectories));
