@@ -521,7 +521,21 @@ internal sealed record EvaluatedProject(
                         $"nativeGameModule requires a Windows Game editor target and a leaf Game runtime module with native sources, engine dependencies, and no manual native binding mappings: {target.FilePath}");
                 }
             }
-            ManagedProjectModel.Create(project, configuration);
+            var pairs = ManagedProjectModel.Create(project, configuration);
+            if (target.ManagedGameModule is { } managedGameModule)
+            {
+                var module = configuration.Modules[managedGameModule];
+                var pair = pairs.FirstOrDefault(value => value.Module.Id.Equals(managedGameModule, StringComparison.OrdinalIgnoreCase));
+                if (project.IsMobile || !project.OpensGameProject || target.ScriptEntryPoint is null ||
+                    module.Owner != ProjectOwner.Game || module.Definition.Role != ModuleRole.Runtime ||
+                    !module.Sources.IsEmpty || module.Definition.GenerateReflection || !module.Definition.BindingMappings.IsEmpty ||
+                    pair is null || pair.References.Any(id => configuration.Modules[id].Owner == ProjectOwner.Game) ||
+                    pairs.Any(value => value.References.Contains(managedGameModule, StringComparer.OrdinalIgnoreCase)))
+                {
+                    throw new InvalidOperationException(
+                        $"managedGameModule requires a desktop Game editor with managed startup and a C# runtime module with only engine references and no native sources or bindings: {target.FilePath}");
+                }
+            }
         }
 
         var managedIds = ManagedProjectModel.Create(project, project.Configurations[0]).Select(pair => pair.Module.Id).ToArray();

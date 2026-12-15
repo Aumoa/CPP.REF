@@ -2064,6 +2064,7 @@ namespace libe
                     m_playScene.Destroy();
                     m_playScene.Reset();
                     m_nativeGamePlay.Stop();
+                    ManageScriptSession(ScriptSessionOperation::EndPlay);
                     m_gameView->ClearInputView();
                     // The runtime viewport is already gone, but Game View still owns its cached HUD draws.
                     m_gameView->InvalidatePaint();
@@ -2116,9 +2117,12 @@ namespace libe
                         return;
                     }
                     bool usedPreviousGameDll = false;
+                    ManageScriptSession(ScriptSessionOperation::BeginPlay);
                     scene = m_nativeGamePlay.Start(*source, unsupportedType, m_scriptActorFactory.Get(), usedPreviousGameDll);
+                    ManageScriptSession(ScriptSessionOperation::FinishPlayClone);
                     if (!scene)
                     {
+                        ManageScriptSession(ScriptSessionOperation::EndPlay);
                         Log::Error(String(u"Cannot play: ") + unsupportedType, u"PIE");
                         m_playErrorLabel->SetText(String(u"Cannot play: ") + unsupportedType);
                         return;
@@ -2156,6 +2160,7 @@ namespace libe
                     m_engine->SetSimulationScene(nullptr);
                     scene.Destroy();
                     m_nativeGamePlay.Stop();
+                    ManageScriptSession(ScriptSessionOperation::EndPlay);
                     detail::LogException(u"Could not start Play In Editor", error.what(), u"PIE");
                     std::fprintf(stderr, "Could not start Play In Editor: %s\n", error.what());
                     m_playErrorLabel->SetText(String(u"Could not start Play In Editor"));
@@ -2170,6 +2175,7 @@ namespace libe
                     m_engine->SetSimulationScene(nullptr);
                     scene.Destroy();
                     m_nativeGamePlay.Stop();
+                    ManageScriptSession(ScriptSessionOperation::EndPlay);
                     Log::Error(u"Could not start Play In Editor: unknown exception", u"PIE");
                     std::fprintf(stderr, "Could not start Play In Editor: unknown exception\n");
                     m_playErrorLabel->SetText(String(u"Could not start Play In Editor"));
@@ -3005,6 +3011,11 @@ namespace libe
                 return result;
             }
 
+            bool ManageScriptSession(ScriptSessionOperation operation)
+            {
+                return m_scriptActorFactory && m_scriptActorFactory->ManageSession(operation);
+            }
+
             void RequestRefresh()
             {
                 if (m_refreshing || IsPackageModalOpen() || m_gameScene.IsExpired())
@@ -3020,9 +3031,19 @@ namespace libe
                 m_project->GetBrowser().Blur();
                 m_properties->GetEditor().FinishEdit(false);
                 RefreshAssets();
-#if defined(LIBE_NATIVE_GAME_MODULE_ID)
                 try
                 {
+                    const bool buildGame =
+#if defined(LIBE_NATIVE_GAME_MODULE_ID)
+                        true;
+#else
+                        ManageScriptSession(ScriptSessionOperation::SupportsReload);
+#endif
+                    if (!buildGame)
+                    {
+                        ApplyRefresh();
+                        return;
+                    }
                     if (m_buildService && m_buildService->StartRefresh())
                     {
                         m_refreshing = true;
@@ -3035,9 +3056,6 @@ namespace libe
                 {
                     ReportSceneError(u"Could not start Refresh.", error);
                 }
-#else
-                ApplyRefresh();
-#endif
             }
 
             void PollRefresh()
@@ -3084,6 +3102,7 @@ namespace libe
                 }
                 // The exception itself can use the candidate DLL's destructor.
                 m_nativeGamePlay.FinishRefresh(false);
+                ManageScriptSession(ScriptSessionOperation::DiscardRefresh);
             }
 
             void ReloadWorkspace()
@@ -3097,12 +3116,6 @@ namespace libe
                 const auto* assembly = m_nativeGamePlay.PrepareRefresh();
                 auto revision = ReadAssetRevision();
                 const bool reloadAssets = revision != m_assetRevision;
-                if (!reloadAssets && assembly == previous)
-                {
-                    SetSceneStatus(String(u"Assets and game code are up to date."));
-                    return;
-                }
-
                 FinishDrag(true);
                 m_properties->GetEditor().FinishEdit(false);
                 auto assets = m_assets;
@@ -3139,6 +3152,12 @@ namespace libe
                     path = *resolved;
                 }
                 auto* factory = m_scriptActorFactory.Get();
+                const bool reloadScripts = ManageScriptSession(ScriptSessionOperation::PrepareRefresh);
+                if (!reloadScripts && !reloadAssets && assembly == previous)
+                {
+                    SetSceneStatus(String(u"Assets and game code are up to date."));
+                    return;
+                }
                 const auto snapshot = SerializeScene(*current, factory);
                 const bool clean = snapshot == m_savedScene;
                 const bool readSceneFile = clean && reloadAssets && !path.empty();
@@ -3157,6 +3176,7 @@ namespace libe
                     CancelProjectAssetDrag();
                 }
                 InstallEditorScene(next, path, std::move(saved));
+                ManageScriptSession(ScriptSessionOperation::CommitRefresh);
                 if (reloadAssets)
                 {
                     m_editHistory.Discard(EditHistory::Scope::Asset);

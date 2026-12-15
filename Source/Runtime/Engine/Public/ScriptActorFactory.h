@@ -17,6 +17,18 @@ namespace libe
         RestoreCooked,
     };
 
+    LIBEENUM()
+    enum class ScriptSessionOperation : uint8_t
+    {
+        SupportsReload,
+        PrepareRefresh,
+        CommitRefresh,
+        DiscardRefresh,
+        BeginPlay,
+        FinishPlayClone,
+        EndPlay,
+    };
+
     LIBECLASS()
     class ScriptActorFactory : public Object
     {
@@ -41,6 +53,8 @@ namespace libe
 
         LIBEFUNCTION()
         virtual void TransferProperties(ScenePropertyOperation operation, const ScenePropertyBytes& bytes);
+        LIBEFUNCTION()
+        virtual bool ManageSession(ScriptSessionOperation operation);
 
         LIBEFUNCTION()
         SharedRef<Actor> GetPropertyActor();

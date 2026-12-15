@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 
 namespace libe;
@@ -61,7 +62,14 @@ public static class EditorStartup
             workspace.SetBuildService(new PlayerBuildService(layoutProject));
         }
 
-        workspace.SetScriptActorFactory(new SceneActorFactory());
+        var metadata = typeof(EditorStartup).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().ToArray();
+        var buildManifest = metadata.SingleOrDefault(attribute => attribute.Key == "libe.GameManifest")?.Value;
+        var scripts = CurrentProject is { } openProject && string.Equals(openProject.ManifestPath, buildManifest,
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+            ? metadata.SingleOrDefault(attribute => attribute.Key == "libe.ManagedGameAssembly")?.Value
+            : null;
+        var factory = scripts is null ? new SceneActorFactory() : new ReloadableSceneActorFactory(scripts);
+        workspace.SetScriptActorFactory(factory);
         var inspector = new ActorInspectorConfiguration(workspace);
         inspector.AddProperty(ActorProperties.Transform);
         ComponentInspectorStartup.Install(workspace);

@@ -5393,6 +5393,83 @@ namespace
         engine.SetRenderSettings(originalSettings);
     }
 
+    void VerifyManagedRefresh(Engine& engine)
+    {
+        const auto factory = ScriptActorFactory::TakePlayerStartupFactory();
+        Require(factory && factory->ManageSession(ScriptSessionOperation::SupportsReload), "Missing reloadable script factory.");
+        const auto edit = engine.GetScene();
+        const auto actor = factory->Construct(String(u"ReloadProbe.ReloadActor, test.GameScripts"));
+        edit->AddActor(actor);
+        actor->SetName(String(u"Author"));
+        actor->GetTransform().Position = Vector3f(2, 3, 4);
+        actor->BeginPlay();
+        const auto before = SerializeScene(*edit, factory.Get());
+        const auto toggle = Click(MouseButton::Left, kWidth / 2, kToolbarHeight / 2);
+        const auto play = [&]
+        {
+            const auto source = engine.GetScene();
+            (void)engine.TickOffscreen(kWidth, kHeight + kToolbarHeight, kDeltaTime, toggle);
+            const auto playing = engine.GetScene();
+            Require(playing && playing != source, "Managed Play did not create its own scene.");
+            (void)engine.TickOffscreen(kWidth, kHeight + kToolbarHeight, kDeltaTime, toggle);
+            Require(engine.GetScene() == source && !playing, "Managed Stop did not destroy the Play scene.");
+        };
+        play();
+        play();
+
+        const std::filesystem::path script = "Source/Runtime/GameScripts/Scripts/ReloadActor.cs";
+        std::ifstream file("Artifacts/ScriptVariants/Next.txt");
+        const std::string next((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        Require(!next.empty(), "Missing edited game script fixture.");
+        const auto refresh = [&](const std::string& content, std::u16string_view outcome)
+        {
+            std::ofstream(script) << content;
+            const auto sequence = detail::LatestLogSequence();
+            const std::array<PlatformEvent, 1> key
+            {
+                KeyEvent
+                {
+                    .KeyCode = Key::R,
+                    .IsDown = true,
+                    .HasShortcutModifier = true,
+                },
+            };
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, key);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
+            while (!std::ranges::any_of(detail::ReadLogAfter(sequence), [&](const detail::LogEntry& entry)
+            {
+                return entry.Message.Contains(outcome);
+            }))
+            {
+                if (std::chrono::steady_clock::now() >= deadline)
+                {
+                    std::ifstream log("Artifacts/Editor/Refresh.log");
+                    std::cerr << log.rdbuf();
+                    throw std::runtime_error("Managed Ctrl+R did not reach the expected outcome.");
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+            }
+        };
+
+        refresh("This does not compile.", u"Build failed. See Artifacts/Editor/Refresh.log");
+        Require(engine.GetScene() == edit && SerializeScene(*edit, factory.Get()) == before,
+            "A failed C# build replaced or changed the edit scene.");
+        play();
+
+        auto missingActor = next;
+        missingActor.replace(missingActor.find("class ReloadActor"), std::string_view("class ReloadActor").size(), "class RemovedActor");
+        refresh(missingActor, u"Refresh failed. See the editor log.");
+        Require(engine.GetScene() == edit && SerializeScene(*edit, factory.Get()) == before,
+            "A C# scene restore failure replaced or changed the edit scene.");
+        play();
+
+        refresh(next, u"Refresh complete.");
+        Require(!edit && !actor && SerializeScene(*engine.GetScene(), factory.Get()) == before,
+            "Successful C# refresh did not restore the unsaved edit scene.");
+        play();
+    }
+
     struct Probe
     {
         Engine Instance;
@@ -5430,6 +5507,11 @@ namespace
             engine.SetRenderSettings(settings);
 
             const auto scene = engine.GetScene();
+            if (probe.Mode == "managed-refresh")
+            {
+                VerifyManagedRefresh(engine);
+                return 0;
+            }
             if (probe.Mode == "refresh")
             {
                 NativeGamePlay original;

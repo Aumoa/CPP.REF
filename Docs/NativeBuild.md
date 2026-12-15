@@ -477,9 +477,76 @@ or standard-library holders created by game code. Unregister and release them
 from host-owned or external services before the DLL retires. The Object
 lifetime pin covers a live object's most-derived destructor.
 
-C# scripts, engine code, embedded ray shaders, player and dedicated server
-binaries require their normal builds. Refresh does not restart the CLR or
-preserve Play state.
+Engine code, embedded ray shaders, player and dedicated server binaries require
+their normal builds. Refresh retains the host CLR and runs only in Edit mode.
+
+### Reload a C# game module in the editor
+
+Add a C# runtime module to the desktop game editor target. Put its source in the
+module's `Scripts/` directory and declare `libe.Engine` in `PublicDependencies`
+and `ManagedReferences`. The module can reference the engine's managed APIs.
+Keep native sources, reflection and manual binding mappings in other modules.
+Only the configured C# module gets a fresh context for each Play.
+
+```json
+{
+  "schemaVersion": 1,
+  "name": "MyEditor",
+  "outputKind": "WindowedExecutable",
+  "entryModule": "libe.EditorEngine",
+  "scriptEntryPoint": "libe.EditorStartup",
+  "additionalModules": ["MyGame.Scripts"],
+  "managedGameModule": "MyGame.Scripts"
+}
+```
+
+If the same editor uses `nativeGameModule`, keep it in a separate module in
+`additionalModules`. Include `MyGame.Scripts` in the player target as well and
+use the normal player scene factory registration there. A scene references a
+public Actor with a parameterless constructor as `MyGame.Player, MyGame.Scripts`.
+The editor's generated wrappers, other game assemblies and editor extensions
+(including custom Inspectors and property drawers) stay in the host context.
+Place editor extensions in a separate module, with references to host types.
+
+Open the game manifest from its own built editor and press **Ctrl+R** in Edit
+mode. BuildTool compiles the configured module and the editor validates the new
+assembly while the previous edit scene stays available. Refresh then restores
+the scene using existing serialization, including unsaved transforms and
+supported `[Property]` values. New fields retain their initializers. Use stable
+CLR type and serialized field names. A missing scene type or a restore error
+rejects the candidate. The current scene and last accepted script version
+remain available for Play even if the file on disk has changed. Read compiler
+diagnostics in `Artifacts/Editor/Refresh.log` and load or restore failures in
+the editor Console. Stop Play before applying code changes.
+
+The engine creates a new scene and collectible script context from the accepted
+assembly on each Play. Stop calls `EndPlay`, clears the execution scene and
+input, and requests unloading of that context. Static fields in the configured
+module start fresh on the next Play. A subscription to a host service, a timer,
+or a pending task can keep the old context alive. Dispose those registrations
+and cancel or drain work in `EndPlay`. Keep background jobs away from the
+owner-thread-only binding APIs, and defer native resource cleanup to that thread.
+
+```csharp
+public sealed class Player : Actor
+{
+    private CancellationTokenSource? m_play;
+
+    public override void BeginPlay()
+    {
+        m_play = new CancellationTokenSource();
+        // Pass m_play.Token to work owned by this Play session.
+    }
+
+    public override void EndPlay()
+    {
+        m_play?.Cancel();
+        m_play?.Dispose();
+        m_play = null;
+        // Dispose registrations with host input or timer services here.
+    }
+}
+```
 
 #### Play with the native game module
 

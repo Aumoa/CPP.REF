@@ -6,7 +6,7 @@ namespace BuildTool.ProjectModel;
 
 internal sealed record TargetDefinition(int SchemaVersion, string Name, TargetOutputKind OutputKind, string EntryModule,
     string? ScriptEntryPoint = null, ImmutableArray<string> AdditionalModules = default, string? StartupModule = null,
-    string? NativeGameModule = null, TargetType Type = TargetType.Default)
+    string? NativeGameModule = null, TargetType Type = TargetType.Default, string? ManagedGameModule = null)
 {
     [JsonIgnore]
     public string FilePath
@@ -50,6 +50,15 @@ internal sealed record TargetDefinition(int SchemaVersion, string Name, TargetOu
             if (!additionalModules.Contains(nativeGameModule, StringComparer.OrdinalIgnoreCase))
             {
                 throw new InvalidOperationException($"nativeGameModule must be listed in additionalModules: {path}");
+            }
+        }
+        if (target.ManagedGameModule is { } managedGameModule)
+        {
+            Manifest.ValidateName(managedGameModule);
+            if (!additionalModules.Contains(managedGameModule, StringComparer.OrdinalIgnoreCase) ||
+                managedGameModule.Equals(target.NativeGameModule, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException($"managedGameModule must be a separate module listed in additionalModules: {path}");
             }
         }
         if (!additionalModules.IsEmpty &&

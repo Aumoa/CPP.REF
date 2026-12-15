@@ -29,7 +29,67 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         target["outputKind"] = "Executable";
         target["entryModule"] = "libe.EditorEngine";
         target["scriptEntryPoint"] = "libe.EditorStartup";
-        target["additionalModules"] = new JsonArray("test.PlayProbe", "test.Persistence", "test.SceneComponents");
+        target["additionalModules"] = new JsonArray("test.PlayProbe", "test.Persistence", "test.SceneComponents", "test.GameScripts");
+        target["managedGameModule"] = "test.GameScripts";
+        var gameScriptRule = game.Module("GameScripts", """
+            PublicDependencies = ["libe.Engine"],
+            ManagedReferences = ["libe.Engine"],
+            """);
+        var gameScriptDirectory = Path.GetDirectoryName(gameScriptRule)!;
+        File.Delete(Path.Combine(gameScriptDirectory, "Private", "GameScripts.cpp"));
+        Directory.CreateDirectory(Path.Combine(gameScriptDirectory, "Scripts"));
+        var gameScript = """
+            using libe;
+
+            namespace ReloadProbe;
+
+            public sealed class ReloadActor : Actor
+            {
+                private const int Version = 1;
+                private const string CallbackKey = "libe.reload-probe.callback";
+                private static int s_plays;
+                private int m_clicks;
+
+                [Property]
+                private int Speed { get; set; } = 4;
+
+                public override void BeginPlay()
+                {
+                    if (Name == "Author")
+                    {
+                        Name = "Unsaved Script Actor";
+                        Speed = 31;
+                        return;
+                    }
+
+                    if (++s_plays != 1 || Speed != 31 || WorldPosition != new Vector3f(2, 3, 4) ||
+                        AppDomain.CurrentDomain.GetData(CallbackKey) is not null)
+                    {
+                        throw new InvalidOperationException("Play reused state or lost unsaved scene values.");
+                    }
+                    AppDomain.CurrentDomain.SetData(CallbackKey, (Action)OnInput);
+                    ((Action)AppDomain.CurrentDomain.GetData(CallbackKey)!)();
+                    if (m_clicks != 1)
+                    {
+                        throw new InvalidOperationException("Play called its input callback more than once.");
+                    }
+                    Console.WriteLine($"Managed Play version {Version} reset static state and restored edit values.");
+                }
+
+                private void OnInput() => ++m_clicks;
+
+                public override void EndPlay()
+                {
+                    AppDomain.CurrentDomain.SetData(CallbackKey, null);
+                    Console.WriteLine($"Managed Play version {Version} released its callback.");
+                }
+            }
+            """;
+        await File.WriteAllTextAsync(Path.Combine(gameScriptDirectory, "Scripts", "ReloadActor.cs"), gameScript);
+        var scriptVariants = Path.Combine(game.Root, "Artifacts", "ScriptVariants");
+        Directory.CreateDirectory(scriptVariants);
+        await File.WriteAllTextAsync(Path.Combine(scriptVariants, "Next.txt"),
+            gameScript.Replace("Version = 1", "Version = 2", StringComparison.Ordinal));
         var refreshHeader = Path.Combine(game.Root, "Source", "Runtime", "Live", "Private", "LiveComponent.h");
         if (OperatingSystem.IsWindows())
         {
@@ -363,8 +423,8 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         var startup = Path.Combine(editor, "Scripts", "EditorStartup.cs");
         var startupText = await File.ReadAllTextAsync(startup);
         await File.WriteAllTextAsync(startup, startupText.Replace(
-            "        CurrentProject = OpenProject",
-            "        new SceneActorFactory().RegisterForPlayerStartup();\n        CurrentProject = OpenProject",
+            "        workspace.SetScriptActorFactory(factory);",
+            "        factory.RegisterForPlayerStartup();\n        workspace.SetScriptActorFactory(factory);",
             StringComparison.Ordinal).Replace(
             "        workspace.Install(",
             """
@@ -443,7 +503,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         {
             await NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 4, buildTimeout.Token);
         }
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
         Assert.False(File.Exists(toonAsset));
         Assert.False(File.Exists(toonAsset + ".meta"));
         Assert.False(File.Exists(toonBinary));
@@ -492,6 +552,12 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
             Assert.Contains("Building test.Live", log);
             Assert.Contains("1 linked", log);
         }
+
+        var scriptResult = await Run(game.Root, manifest, "managed-refresh");
+        Assert.Equal(4, scriptResult.Split('\n').Count(line => line.Trim() == "Managed Play version 1 reset static state and restored edit values."));
+        Assert.Equal(4, scriptResult.Split('\n').Count(line => line.Trim() == "Managed Play version 1 released its callback."));
+        Assert.Contains("Managed Play version 2 reset static state and restored edit values.", scriptResult);
+        Assert.Contains("Managed Play version 2 released its callback.", scriptResult);
 
         var workspaceResult = await Run(runDirectory);
         Assert.Contains("External component Inspector built.", workspaceResult);

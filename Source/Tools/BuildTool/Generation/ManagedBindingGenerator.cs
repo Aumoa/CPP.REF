@@ -19,14 +19,17 @@ internal static class ManagedBindingGenerator
             var entryPath = Path.Combine(directory, "ApplicationEntry.g.cs");
             if (project.Target.ScriptEntryPoint is { } entry && pair.Module.Id.Equals(project.Target.EntryModule, StringComparison.OrdinalIgnoreCase))
             {
-                var refreshMetadata = project.Target.NativeGameModule is { } module
+                var reloadableScripts = models.FirstOrDefault(model =>
+                    model.Module.Id.Equals(project.Target.ManagedGameModule, StringComparison.OrdinalIgnoreCase));
+                var refreshMetadata = project.Target.NativeGameModule is not null || reloadableScripts is not null
                     ? new[]
                     {
                         ("BuildTool", typeof(ManagedBindingGenerator).Assembly.Location),
                         ("EditorTarget", project.Target.Name),
                         ("EditorConfiguration", configuration.ToString()),
-                        ("NativeGameModule", module),
                         ("GameManifest", project.ManifestPath),
+                        ("EditorPlatform", project.Platform),
+                        ("EditorArchitecture", project.Architecture),
                     }
                     : [];
                 var engineMetadata = pair.Module.Definition.Role == ModuleRole.Editor
@@ -35,7 +38,12 @@ internal static class ManagedBindingGenerator
                             $"[assembly: global::System.Reflection.AssemblyMetadata(\"libe.EngineRoot\", {JsonSerializer.Serialize(project.EngineRoot ?? project.Root)})]",
                         }.Concat(refreshMetadata.Select(value =>
                             $"[assembly: global::System.Reflection.AssemblyMetadata(\"libe.{value.Item1}\", {JsonSerializer.Serialize(value.Item2)})]"))
-                        .Concat(models.Select(model => model.AssemblyName).Order(StringComparer.Ordinal)
+                        .Concat(project.Target.NativeGameModule is { } nativeModule
+                            ? [$"[assembly: global::System.Reflection.AssemblyMetadata(\"libe.NativeGameModule\", {JsonSerializer.Serialize(nativeModule)})]"] : [])
+                        .Concat(reloadableScripts is not null
+                            ? [$"[assembly: global::System.Reflection.AssemblyMetadata(\"libe.ManagedGameModule\", {JsonSerializer.Serialize(reloadableScripts.Module.Id)})]",
+                               $"[assembly: global::System.Reflection.AssemblyMetadata(\"libe.ManagedGameAssembly\", {JsonSerializer.Serialize(reloadableScripts.AssemblyName)})]"] : [])
+                        .Concat(models.Where(model => model != reloadableScripts).Select(model => model.AssemblyName).Order(StringComparer.Ordinal)
                             .Select(name => $"[assembly: global::System.Reflection.AssemblyMetadata(\"libe.ScriptAssembly\", {JsonSerializer.Serialize(name)})]")))
                     : "";
                 Write(entryPath, $$"""

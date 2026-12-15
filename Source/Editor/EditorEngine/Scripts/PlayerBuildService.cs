@@ -83,8 +83,9 @@ internal sealed class PlayerBuildService : EditorBuildService
                 AutoFlush = true,
             };
             var logWriter = TextWriter.Synchronized(writer);
-            var metadata = typeof(EditorStartup).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>();
-            string Read(string key) => metadata.SingleOrDefault(attribute => attribute.Key == "libe." + key)?.Value
+            var metadata = typeof(EditorStartup).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().ToArray();
+            string? Find(string key) => metadata.SingleOrDefault(attribute => attribute.Key == "libe." + key)?.Value;
+            string Read(string key) => Find(key)
                 ?? throw new InvalidOperationException($"The editor build does not identify {key}.");
             var engine = Read("EngineRoot");
             var dotnetName = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
@@ -100,7 +101,7 @@ internal sealed class PlayerBuildService : EditorBuildService
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8,
             };
-            string[] arguments;
+            var commands = new List<string[]>();
             if (destination is null)
             {
                 if (!string.Equals(Read("GameManifest"), m_project.ManifestPath, StringComparison.OrdinalIgnoreCase))
@@ -108,12 +109,21 @@ internal sealed class PlayerBuildService : EditorBuildService
                     throw new InvalidOperationException("Open the project with its own editor target to refresh game code.");
                 }
                 logWriter.WriteLine($"Refreshing {m_project.Name}.");
-                arguments =
-                [
-                    Read("BuildTool"), "build", "--project", m_project.ManifestPath, "--engine", engine,
-                    "--target", Read("EditorTarget"), "--platform", "Windows",
-                    "--configuration", Read("EditorConfiguration"), "--module", Read("NativeGameModule"),
-                ];
+                foreach (var key in new[] { "ManagedGameModule", "NativeGameModule" })
+                {
+                    if (Find(key) is { } module)
+                    {
+                        commands.Add([
+                            Read("BuildTool"), "build", "--project", m_project.ManifestPath, "--engine", engine,
+                            "--target", Read("EditorTarget"), "--platform", Read("EditorPlatform"),
+                            "--architecture", Read("EditorArchitecture"), "--configuration", Read("EditorConfiguration"), "--module", module,
+                        ]);
+                    }
+                }
+                if (commands.Count == 0)
+                {
+                    throw new InvalidOperationException("The editor build does not declare a reloadable game module.");
+                }
             }
             else
             {
@@ -131,64 +141,69 @@ internal sealed class PlayerBuildService : EditorBuildService
                     _ => throw new ArgumentOutOfRangeException(nameof(platform)),
                 };
                 logWriter.WriteLine($"Packaging {m_project.Name} for {target} into {destination}.");
-                arguments =
+                string[] arguments =
                 [
                     "run", "--project", tool, "--no-launch-profile", "--", "package",
                     "--project", m_project.ManifestPath, "--engine", engine, "--platform", target,
                     "--output", destination, "--editor-progress", "true",
                 ];
-            }
-            foreach (var argument in arguments)
-            {
-                build.ArgumentList.Add(argument);
-            }
-            if (destination is not null && m_project.PlayerTarget is { Length: > 0 } playerTarget)
-            {
-                build.ArgumentList.Add("--target");
-                build.ArgumentList.Add(playerTarget);
+                if (m_project.PlayerTarget is { Length: > 0 } playerTarget)
+                {
+                    arguments = [.. arguments, "--target", playerTarget];
+                }
+                commands.Add(arguments);
             }
 
-            cancellationToken.ThrowIfCancellationRequested();
-            using var process = Process.Start(build) ?? throw new InvalidOperationException("Could not start BuildTool.");
             const string stagePrefix = "Package stage: ";
             const string executablePrefix = "Package executable: ";
             string? executable = null;
-            var stdout = DrainAsync(process.StandardOutput, logWriter, line =>
+            foreach (var arguments in commands)
             {
-                if (line.StartsWith(stagePrefix, StringComparison.Ordinal) &&
-                    Enum.TryParse<PackageBuildStage>(line.AsSpan(stagePrefix.Length), out var stage))
+                cancellationToken.ThrowIfCancellationRequested();
+                build.ArgumentList.Clear();
+                foreach (var argument in arguments)
                 {
-                    m_stage = stage;
+                    build.ArgumentList.Add(argument);
                 }
-                if (line.StartsWith(executablePrefix, StringComparison.Ordinal))
+
+                using var process = Process.Start(build) ?? throw new InvalidOperationException("Could not start BuildTool.");
+                var stdout = DrainAsync(process.StandardOutput, logWriter, line =>
                 {
-                    executable = line[executablePrefix.Length..];
-                }
-            });
-            var stderr = DrainAsync(process.StandardError, logWriter);
-            using (cancellationToken.Register(() =>
-            {
-                try
+                    if (line.StartsWith(stagePrefix, StringComparison.Ordinal) &&
+                        Enum.TryParse<PackageBuildStage>(line.AsSpan(stagePrefix.Length), out var stage))
+                    {
+                        m_stage = stage;
+                    }
+                    if (line.StartsWith(executablePrefix, StringComparison.Ordinal))
+                    {
+                        executable = line[executablePrefix.Length..];
+                    }
+                });
+                var stderr = DrainAsync(process.StandardError, logWriter);
+                using (cancellationToken.Register(() =>
                 {
-                    process.StandardInput.Close();
-                }
-                catch (IOException)
+                    try
+                    {
+                        process.StandardInput.Close();
+                    }
+                    catch (IOException)
+                    {
+                        // BuildTool may already have exited.
+                    }
+                }))
                 {
-                    // BuildTool may already have exited.
+                    await process.WaitForExitAsync();
+                    await Task.WhenAll(stdout, stderr);
                 }
-            }))
-            {
-                await process.WaitForExitAsync();
-                await Task.WhenAll(stdout, stderr);
-            }
-            if (process.ExitCode == 130 && cancellationToken.IsCancellationRequested)
-            {
-                return PackageBuildState.Cancelled;
-            }
-            if (process.ExitCode != 0)
-            {
-                Console.Error.WriteLine($"BuildTool exited with code {process.ExitCode}. See {log}");
-                return PackageBuildState.Failed;
+                if (process.ExitCode == 130 && cancellationToken.IsCancellationRequested)
+                {
+                    return PackageBuildState.Cancelled;
+                }
+                if (process.ExitCode != 0)
+                {
+                    Console.Error.WriteLine($"BuildTool exited with code {process.ExitCode}. See {log}");
+                    return PackageBuildState.Failed;
+                }
             }
             if (destination is null || !run || cancellationToken.IsCancellationRequested)
             {

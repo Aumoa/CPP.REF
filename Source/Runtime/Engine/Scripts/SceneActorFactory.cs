@@ -1,12 +1,13 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 
 namespace libe;
 
 /// <summary>Constructs the managed Actor types named by authored scenes.</summary>
-public sealed class SceneActorFactory : ScriptActorFactory
+public class SceneActorFactory : ScriptActorFactory
 {
-    private readonly Dictionary<global::System.Type, ScenePropertyCodec?> m_properties = new();
+    private readonly ConditionalWeakTable<global::System.Type, ScenePropertyCodec?> m_properties = new();
 
     public override void Create(string type) => CreateObject(type, typeof(Actor));
 
@@ -23,19 +24,7 @@ public sealed class SceneActorFactory : ScriptActorFactory
             throw new ArgumentException("A script object requires 'TypeName, AssemblyName'.", nameof(type));
         }
 
-        var engine = typeof(Actor).Assembly;
-        var loadContext = AssemblyLoadContext.GetLoadContext(engine)!;
-        var assembly = loadContext.Assemblies.FirstOrDefault(candidate =>
-            string.Equals(candidate.GetName().Name, simpleAssemblyName, StringComparison.OrdinalIgnoreCase));
-        if (assembly is null)
-        {
-            // A game's Script assembly can sit beside libe.Engine without a CLR reference from the editor.
-            var path = Path.Combine(Path.GetDirectoryName(engine.Location)!, simpleAssemblyName + ".dll");
-            assembly = File.Exists(path)
-                ? loadContext.LoadFromAssemblyPath(path)
-                : loadContext.LoadFromAssemblyName(new AssemblyName(simpleAssemblyName));
-        }
-
+        var assembly = ResolveScriptAssembly(simpleAssemblyName);
         var objectType = assembly.GetType(fullName, throwOnError: true)!;
         if (!objectType.IsSubclassOf(expectedBase) || objectType.IsAbstract ||
             (expectedBase == typeof(Actor) && !objectType.IsVisible) || NativeObjectRuntime.GetMappedType(objectType) == objectType)
@@ -62,15 +51,27 @@ public sealed class SceneActorFactory : ScriptActorFactory
         }
     }
 
+    protected virtual Assembly ResolveScriptAssembly(string simpleName)
+    {
+        var engine = typeof(Actor).Assembly;
+        var context = AssemblyLoadContext.GetLoadContext(engine)!;
+        var assembly = context.Assemblies.FirstOrDefault(candidate =>
+            string.Equals(candidate.GetName().Name, simpleName, StringComparison.OrdinalIgnoreCase));
+        if (assembly is not null)
+        {
+            return assembly;
+        }
+
+        // A game's Script assembly can sit beside libe.Engine without a CLR reference from the editor.
+        var path = Path.Combine(Path.GetDirectoryName(engine.Location)!, simpleName + ".dll");
+        return File.Exists(path) ? context.LoadFromAssemblyPath(path) : context.LoadFromAssemblyName(new AssemblyName(simpleName));
+    }
+
     public override void TransferProperties(ScenePropertyOperation operation, ScenePropertyPayload data)
     {
         var actor = GetPropertyActor();
         var type = actor.GetType();
-        if (!m_properties.TryGetValue(type, out var codec))
-        {
-            codec = ScenePropertyCodec.Find(type);
-            m_properties.Add(type, codec);
-        }
+        var codec = m_properties.GetValue(type, ScenePropertyCodec.Find);
 
         switch (operation)
         {

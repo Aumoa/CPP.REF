@@ -58,6 +58,11 @@ namespace libe
     {
     }
 
+    bool ScriptActorFactory::ManageSession(ScriptSessionOperation)
+    {
+        return false;
+    }
+
     void ScriptActorFactory::Submit(const SharedRef<Actor>& actor)
     {
         m_result = actor;
