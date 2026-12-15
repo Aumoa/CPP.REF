@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Asset.h"
+#include "NativeGameApi.h"
 #include "Skeleton.h"
 #include "WeakPtr.h"
 #include <vector>
@@ -35,12 +36,12 @@ namespace libe
             std::vector<AnimationTrack> tracks);
 
         std::u8string_view GetName() const noexcept;
-        std::string_view GetSkeletonGuid() const noexcept;
+        LIBE_GAME_API std::string_view GetSkeletonGuid() const noexcept;
         float GetDuration() const noexcept;
         bool IsLooping() const noexcept;
 
         // Time is in seconds. Consume the borrowed owner-thread pose before requesting another sample.
-        std::span<const Transformf> SampleLocalPose(const Skeleton& skeleton, float time) const;
+        LIBE_GAME_API std::span<const Transformf> SampleLocalPose(const Skeleton& skeleton, float time) const;
         std::span<const Matrix4x4f> SampleModelPose(const Skeleton& skeleton, float time) const;
 
     private:

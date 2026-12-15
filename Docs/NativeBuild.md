@@ -466,6 +466,11 @@ Border, VerticalBox, ColorBlock, TextBlock and FontFace. The DLL can use
 `PlatformProcess::GetExecutablePath()` to locate resources staged beside the
 editor. The host retains the Assets archive members that export functions
 used only by the DLL.
+A native game DLL can compare a clip's `AnimationClip::GetSkeletonGuid()` with
+`SkeletalMesh::GetSkeleton().GetGuid()` and sample a compatible clip using
+`AnimationClip::SampleLocalPose(skeleton, timeSeconds)`. Consume the borrowed
+pose on the owner thread before requesting another sample from that clip.
+
 Check `NativeGameApi.h` and the declarations marked `LIBE_GAME_API` for native
 exports. The DLL and host must be built for the same target and toolchain.
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MeshAsset.h"
+#include "NativeGameApi.h"
 #include "SharedRef.h"
 #include "Skeleton.h"
 #include <array>
@@ -69,7 +70,7 @@ namespace libe
         SkeletalMesh(std::string guid, std::u8string name, const SharedRef<Skeleton>& skeleton, SkeletalMeshData data);
 
         std::u8string_view GetName() const noexcept;
-        const Skeleton& GetSkeleton() const;
+        LIBE_GAME_API const Skeleton& GetSkeleton() const;
         const SkeletalMeshData& GetData() const noexcept;
         const std::shared_ptr<const SkeletalMeshData>& GetSkinData() const noexcept;
         std::span<const SkinJointBounds> GetJointBounds() const noexcept;
