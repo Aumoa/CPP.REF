@@ -202,11 +202,11 @@ a new file. Choose a new path beneath the game's Assets directory. Linux loads t
 After saving, the Project panel opens the containing folder and selects the scene.
 
 **File → Open Scene** lists Scene assets recursively below the project's `Assets`
-folder by relative path. **File → Open Selected Scene** loads the scene selected
-in the Project panel. **File → New Scene** starts an untitled scene
+folder by relative path. Double-click a Scene in Project to open it, or select
+it and use **File → Open Selected Scene**. **File → New Scene** starts an untitled scene
 with a Main Camera and a Directional Light. Stop Play In Editor before saving or changing scenes.
-If there are unsaved changes, repeat the command for the same scene to confirm
-discarding them, or press Escape to cancel.
+If there are unsaved changes, repeat the command for the same scene (including
+another double-click) to confirm discarding them, or press Escape to cancel.
 
 The editor reopens the last successfully opened or saved scene for the project on startup.
 It records only the scene's GUID next to the dock layout under the ignored `Artifacts/Editor/`

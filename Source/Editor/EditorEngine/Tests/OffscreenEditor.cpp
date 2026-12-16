@@ -3228,6 +3228,45 @@ namespace
         Require(!afterRefresh && !loaded && SerializeScene(*engine.GetScene()) == edited,
             "Saving should reveal and select the scene in its folder so Open Selected Scene can load it again.");
 
+        // Send each pair in a single input batch, independent of GPU readback time.
+        const auto doubleClickFile = [&](int32_t y)
+        {
+            std::vector<PlatformEvent> events;
+            AppendClick(events, MouseButton::Left, kContentsX, y);
+            AppendClick(events, MouseButton::Left, kContentsX - 1, y);
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, events);
+        };
+        const auto clean = engine.GetScene();
+        std::vector<PlatformEvent> interrupted;
+        AppendClick(interrupted, MouseButton::Left, kContentsX, kFirstFileY);
+        const auto drag = Drag(MouseButton::Left, kContentsX, kFirstFileY, -16, 0);
+        interrupted.insert(interrupted.end(), drag.begin(), drag.end());
+        AppendClick(interrupted, MouseButton::Left, kContentsX, kFirstFileY);
+        interrupted.emplace_back(FocusEvent{false});
+        interrupted.emplace_back(FocusEvent{true});
+        AppendClick(interrupted, MouseButton::Left, kContentsX, kFirstFileY);
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, interrupted);
+        Require(engine.GetScene() == clean, "A single click, drag or focus change reopened the scene.");
+        doubleClickFile(kFirstFileY + 22);
+        Require(engine.GetScene() == clean, "Double-clicking a damaged scene replaced the editing scene.");
+        doubleClickFile(kFirstFileY);
+        const auto reopenedScene = engine.GetScene();
+        Require(!clean && SerializeScene(*reopenedScene) == edited, "Double-click did not open the selected scene.");
+
+        const auto unsaved = reopenedScene->CreateActor();
+        doubleClickFile(kFirstFileY);
+        Require(unsaved && engine.GetScene() == reopenedScene, "Double-click discarded edits without confirmation.");
+        const std::array<PlatformEvent, 2> escape
+        {
+            KeyEvent{Key::Escape, true}, KeyEvent{Key::Escape, false},
+        };
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, escape);
+        doubleClickFile(kFirstFileY);
+        Require(unsaved && engine.GetScene() == reopenedScene, "Escape did not cancel double-click confirmation.");
+        doubleClickFile(kFirstFileY);
+        Require(!unsaved && !reopenedScene && SerializeScene(*engine.GetScene()) == edited,
+            "Repeating the double-click did not confirm reopening the scene.");
+
         const auto secondScene = scenes / "000-Second.libeasset";
         SaveScene(secondScene, *engine.GetScene());
         const auto secondGuid = LoadAssetMetadata(secondScene).Guid;
