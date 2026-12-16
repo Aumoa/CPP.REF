@@ -31,17 +31,38 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         target["scriptEntryPoint"] = "libe.EditorStartup";
         target["additionalModules"] = new JsonArray("test.PlayProbe", "test.Persistence", "test.SceneComponents", "test.GameScripts");
         target["managedGameModule"] = "test.GameScripts";
+        await File.WriteAllTextAsync(Path.Combine(game.Root, "Events.json"), """
+            { "Progress": { "Count": "int", "Ratio": "float", "Ready": "bool" } }
+            """);
         var gameScriptRule = game.Module("GameScripts", """
+            SceneEventContract = "../../../Events.json",
             PublicDependencies = ["libe.Engine"],
             ManagedReferences = ["libe.Engine"],
             """);
         var gameScriptDirectory = Path.GetDirectoryName(gameScriptRule)!;
         File.Delete(Path.Combine(gameScriptDirectory, "Private", "GameScripts.cpp"));
+        File.Delete(Path.Combine(gameScriptDirectory, "Public", "GameScripts.h"));
         Directory.CreateDirectory(Path.Combine(gameScriptDirectory, "Scripts"));
         var gameScript = """
             using libe;
 
             namespace ReloadProbe;
+
+            public sealed class Receiver : SceneEventActor
+            {
+                public override void BeginPlay()
+                {
+                    Listen<libe.Events.Progress>(value =>
+                    {
+                        if (Name == "Received" || value != new libe.Events.Progress(17, 0.375f, true))
+                        {
+                            throw new InvalidOperationException("Duplicate or incorrect scene event.");
+                        }
+                        Name = "Received";
+                        Console.WriteLine("Received one typed event.");
+                    });
+                }
+            }
 
             public sealed class ReloadActor : Actor
             {
@@ -89,13 +110,15 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         var scriptVariants = Path.Combine(game.Root, "Artifacts", "ScriptVariants");
         Directory.CreateDirectory(scriptVariants);
         await File.WriteAllTextAsync(Path.Combine(scriptVariants, "Next.txt"),
-            gameScript.Replace("Version = 1", "Version = 2", StringComparison.Ordinal));
+            gameScript.Replace("Version = 1", "Version = 2", StringComparison.Ordinal)
+                .Replace("Progress(17", "Progress(19", StringComparison.Ordinal));
         var refreshHeader = Path.Combine(game.Root, "Source", "Runtime", "Live", "Private", "LiveComponent.h");
         if (OperatingSystem.IsWindows())
         {
             target["additionalModules"]!.AsArray().Add("test.Live");
             target["nativeGameModule"] = "test.Live";
             game.Module("Live", """
+                SceneEventContract = "../../../Events.json",
                 PrivateDependencies = ["libe.Engine"],
                 GenerateReflection = true,
                 """);
@@ -124,6 +147,8 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
             await File.WriteAllTextAsync(Path.ChangeExtension(refreshHeader, ".cpp"), """
                 #include "LiveComponent.h"
                 #include "AnimationClip.h"
+                #include "Scene.h"
+                #include "SceneEvents.generated.h"
                 #include "Log.h"
                 #include "Actor.h"
                 #include "HeightField.h"
@@ -139,6 +164,16 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
 
                 void refresh_probe::LiveComponent::Tick(float deltaTime)
                 {
+                    if (GetOwner()->GetName() == libe::String(u"Producer"))
+                    {
+                        SetTickEnabled(false);
+                        if (GetOwner()->GetScene()->Publish(libe::events::Progress{17, 0.375f, true}) != 1)
+                        {
+                            throw std::runtime_error("Expected exactly one script receiver.");
+                        }
+                        return;
+                    }
+
                     // Use multiple previously unexported methods across the host boundary.
                     const auto clip = libe::MakeShared<libe::AnimationClip>("", u8"Probe", "", 2.5f, true,
                         std::vector<libe::AnimationTrack>{});
@@ -563,6 +598,10 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         }
 
         var scriptResult = await Run(game.Root, manifest, "managed-refresh");
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal(5, scriptResult.Split('\n').Count(line => line.Trim() == "Received one typed event."));
+        }
         Assert.Equal(4, scriptResult.Split('\n').Count(line => line.Trim() == "Managed Play version 1 reset static state and restored edit values."));
         Assert.Equal(4, scriptResult.Split('\n').Count(line => line.Trim() == "Managed Play version 1 released its callback."));
         Assert.Contains("Managed Play version 2 reset static state and restored edit values.", scriptResult);
@@ -754,22 +793,50 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         await File.WriteAllTextAsync(launchRule, (await File.ReadAllTextAsync(launchRule)).Replace(
             "LinkWholeArchive = true,", "LinkWholeArchive = context.Target != \"Pkg\",", StringComparison.Ordinal));
         var module = game.Module("DeferredAssetPlayer", """
-            PrivateDependencies = ["libe.Launch", "libe.Engine", "test.SceneComponents"],
+            PrivateDependencies = ["libe.Launch", "libe.Engine", "test.SceneComponents", "test.GameScripts", "libe.ManagedHost"],
+            ManagedReferences = ["libe.Engine", "test.GameScripts"],
+            SceneEventContract = "../../../Events.json",
             """);
         var sourceDirectory = Path.Combine(Path.GetDirectoryName(module)!, "Private");
         File.Copy(Path.Combine(launch, "Private", "PlayerSession.h"), Path.Combine(sourceDirectory, "PlayerSession.h"));
+        var scripts = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(module)!, "Scripts"));
+        await File.WriteAllTextAsync(Path.Combine(scripts.FullName, "Startup.cs"), """
+            public static class Startup
+            {
+                public static void Start()
+                {
+                    new libe.SceneActorFactory().RegisterForPlayerStartup();
+                }
+            }
+            """);
         await File.WriteAllTextAsync(Path.Combine(sourceDirectory, "DeferredAssetPlayer.cpp"), $$"""
             #include "PlayerSession.h"
+            #include "ManagedHost.h"
+            #include "ScriptActorFactory.h"
+            #include "SceneEvents.generated.h"
             #include "AssetRegistry.h"
             #include "PlatformProcess.h"
             #include "ZoneComponent.h"
             #include <fstream>
             #include <iostream>
 
-            int main()
+            extern "C" const libe::NativeObjectApi* LibeGetObjectBindingApi() noexcept;
+
+            int32_t RunPlayer(void*, const char*) noexcept
             {
                 try
                 {
+                    const auto factory = libe::ScriptActorFactory::TakePlayerStartupFactory();
+                    const auto events = libe::MakeShared<libe::Scene>();
+                    const auto receiver = factory->Construct(libe::String(u"ReloadProbe.Receiver, test.GameScripts"));
+                    events->AddActor(receiver);
+                    events->BeginPlay();
+                    if (events->Publish(libe::events::Progress{19, 0.375f, true}) != 1 ||
+                        receiver->GetName() != libe::String(u"Received"))
+                    {
+                        throw std::runtime_error("Missing packaged scene event.");
+                    }
+                    events->EndPlay();
                     const auto root = libe::PlatformProcess::GetExecutablePath().parent_path();
                     libe::Engine engine;
                     libe::PlayerSession player;
@@ -842,8 +909,15 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                     return 1;
                 }
             }
+
+            int main()
+            {
+                return libe::RunManagedApplication(libe::GetManagedApplicationDesc(), *LibeGetObjectBindingApi(),
+                    RunPlayer, nullptr);
+            }
             """);
         game.Targets["Targets/Pkg.Target.json"] = GenerationFixture.Target("Pkg", "test.DeferredAssetPlayer");
+        game.Targets["Targets/Pkg.Target.json"]["scriptEntryPoint"] = "Startup";
         game.Targets["Targets/Pkg.Target.json"]["outputKind"] = "Executable";
         game.WriteDefinitions();
 
@@ -891,6 +965,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                 var result = await new NativeCommand(Path.Combine(executableRoot, binaryName), [], deployment.Root,
                     new Dictionary<string, string>()).RunAsync(timeout.Token);
                 output.WriteLine(result);
+                Assert.Single(result.Split('\n'), line => line.Trim() == "Received one typed event.");
                 Assert.Contains("Isolated player restored the shared Material at startup and loaded the deferred Material on demand.", result);
                 Assert.Contains("Isolated player loaded the Additional Assets Material from its selected target.", result);
                 Assert.Contains("Isolated player loaded the recursive DataAssets and their Material.", result);

@@ -5,6 +5,7 @@
 #include "Component.h"
 #include "NativeGameApi.h"
 #include "ScriptText.h"
+#include "ScenePropertyBytes.h"
 #include "Object.h"
 #include "ReflectionMacros.h"
 #include "Transform.h"
@@ -59,6 +60,10 @@ namespace libe
         virtual void BeginPlay();
         LIBEFUNCTION()
         virtual void EndPlay();
+
+        // Synchronous bridge for generated scene event contracts.
+        LIBEFUNCTION()
+        virtual void DeliverSceneEvent(int id, const ScenePropertyBytes& payload);
         LIBEFUNCTION()
         virtual void OnPointerPressed(const Vector3f& nearPoint, const Vector3f& farPoint);
 
@@ -223,6 +228,9 @@ namespace libe
                 }
             }
         }
+
+        LIBEFUNCTION()
+        void RegisterSceneEvent(int id, int schema);
 
     private:
         LIBEPROPERTY()

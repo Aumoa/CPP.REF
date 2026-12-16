@@ -16,6 +16,8 @@ internal sealed record EvaluatedModule(
         init;
     } = [];
 
+    public SceneEventContract[] SceneEvents { get; init; } = [];
+
     public string Id => Definition.Id;
     public bool IsThirdParty => RulesPath.EndsWith(".ThirdParty.cs", StringComparison.Ordinal);
     public IEnumerable<string> Dependencies => Definition.PublicDependencies.Concat(Definition.PrivateDependencies);
@@ -240,7 +242,21 @@ internal sealed record EvaluatedProject(
                         target.Name, platform, architecture, configuration.ToString(), definition.Id));
                 }
 
-                if (sources.Length == 0 && headers.Length == 0)
+                var events = Array.Empty<SceneEventContract>();
+                if (definition.SceneEventContract is { } contract)
+                {
+                    var contractPath = ManagedProjectModel.AuthoredFiles(ownerRoot, directory, contract, false).Single();
+                    events = SceneEventContract.Read(contractPath);
+                    if (!sources.IsEmpty)
+                    {
+                        privateIncludes = privateIncludes.Add(Path.Combine(root, "Artifacts", "Generated", "Bindings",
+                            target.Name, platform, architecture, configuration.ToString(), "Native", definition.Id));
+                    }
+                }
+
+                if (sources.IsEmpty && headers.IsEmpty && (rule is ThirdPartyRules || definition.GenerateReflection ||
+                    definition.ManagedReferences.IsEmpty || !definition.ScriptsPath.Any(path =>
+                        ManagedProjectModel.AuthoredFiles(ownerRoot, directory, path, true).Any())))
                 {
                     throw new InvalidOperationException($"{definition.Id} has no C++ sources or headers.");
                 }
@@ -255,7 +271,10 @@ internal sealed record EvaluatedProject(
                 if (!all.TryAdd(
                     definition.Id,
                     new(definition, directory, compiled.FilePath, ownerRoot, owner, moduleConfiguration,
-                        sources, headers, publicIncludes, privateIncludes, testDirectories, solutionFiles)))
+                        sources, headers, publicIncludes, privateIncludes, testDirectories, solutionFiles)
+                    {
+                        SceneEvents = events,
+                    }))
                 {
                     throw new InvalidOperationException($"Duplicate module ID: {definition.Id}");
                 }

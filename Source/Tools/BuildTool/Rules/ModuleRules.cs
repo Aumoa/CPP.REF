@@ -185,6 +185,13 @@ public sealed record ModuleDefinition : NativeDefinition
         SourceDirectories = ["Private"];
     }
 
+    // Module-relative shared JSON input for typed native-to-script scene events.
+    public string? SceneEventContract
+    {
+        get;
+        init;
+    }
+
     public string? ThirdPartyVersion
     {
         get;

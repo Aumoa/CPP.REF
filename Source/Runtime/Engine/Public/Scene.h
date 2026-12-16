@@ -87,6 +87,15 @@ namespace libe
 
         void BeginPlay();
         void EndPlay() noexcept;
+
+        // Owner-thread delivery to active listeners in this Play session.
+        template<class Event>
+        std::size_t Publish(const Event& value)
+        {
+            const auto words = value.Encode();
+            return PublishSceneEvent(Event::EventId, Event::Schema, std::as_bytes(std::span(words)));
+        }
+
         // Counts simulation deltas from BeginPlay and returns zero outside Play.
         double GetPlayTimeSeconds() const noexcept;
 
@@ -148,6 +157,8 @@ namespace libe
         WeakPtr<GameViewport> m_gameViewport;
 
         friend class Actor;
+        void RegisterSceneEvent(Actor& actor, int id, int schema);
+        std::size_t PublishSceneEvent(int id, int schema, std::span<const std::byte> payload);
         bool InvalidateActor(Actor& actor) noexcept;
         void MarkSubtreeForDestroy(uint32_t index) noexcept;
         void MarkAllRootsForDestroy() noexcept;

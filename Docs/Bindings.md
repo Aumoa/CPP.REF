@@ -201,6 +201,91 @@ base calls, a user-defined 64-byte-aligned native value with a differently order
 wire, failures in all four conversion directions, original managed exception identity,
 and receiver destruction before mapped result conversion.
 
+## Typed scene events from C++ to C#
+
+A game can publish small state changes from native code to script Actors on
+the same scene's owner thread. Keep the decision to send, text and UI in the
+game. This is a synchronous, one-way call within one process.
+
+Put a shared contract in the game project, for example `Source/Events.json`.
+
+```json
+{
+  "Progress": {
+    "Count": "int",
+    "Ratio": "float",
+    "Ready": "bool"
+  }
+}
+```
+
+Set `SceneEventContract = "../Events.json",` in each participating
+`ModuleDefinition` when the modules are direct children of `Source/`.
+Paths are relative to the rule directory. Both modules depend on
+`libe.Engine`. The script module needs `PublicDependencies = ["libe.Engine"]`
+and `ManagedReferences = ["libe.Engine"]`. It can contain just the rule and
+`Scripts/*.cs`. Keep the modules independent and include both in the
+[reloadable editor and player targets](NativeBuild.md#reload-a-c-game-module-in-the-editor).
+Regenerate editing projects after changing rules. Rebuild the editor host
+once when adopting the new Actor bindings.
+
+BuildTool emits a private header for a module with native sources and C#
+records for a managed pair with authored scripts. Use a single script module
+for the receiver types. Regeneration is part of direct builds and refresh.
+There is no JSON parsing during Play.
+
+```cpp
+#include "Scene.h"
+#include "SceneEvents.generated.h"
+
+std::size_t ReportProgress(libe::Scene& scene, int count, float ratio)
+{
+    return scene.Publish(libe::events::Progress
+    {
+        .Count = count,
+        .Ratio = ratio,
+        .Ready = ratio >= 1.0f,
+    });
+}
+```
+
+```csharp
+using libe;
+using libe.Events;
+
+public sealed class ProgressDisplay : SceneEventActor
+{
+    public override void BeginPlay()
+    {
+        Listen<Progress>(ShowProgress);
+    }
+
+    private void ShowProgress(Progress value)
+    {
+        Name = value.Ready ? "Ready" : $"{value.Count} items";
+    }
+}
+```
+
+- Register once per event and Actor in `BeginPlay`. Publish after receivers
+  have begun Play. Earlier events are not queued. The return value counts
+  active listeners invoked. An empty channel returns zero. Handler exceptions
+  propagate synchronously and stop dispatch.
+- Scene holds weak Actor references. Each Actor owns its handlers. Stop clears
+  channels before ending actors. Override `OnEndPlay` for script cleanup.
+  A fresh Play registers again. No static registry holds game types or delegates.
+- Use distinct PascalCase identifiers and nonempty ordered field lists.
+  Each int, float or bool takes one 32-bit word. Payloads are copied by the
+  managed callback bridge. Prefer small, infrequent changes. Strings, object
+  references, collections and return messages are outside this contract.
+- The event name selects the channel. A separate schema fingerprint covers
+  the wire version, event name, ordered field names and types. Each uses
+  31 bits from SHA-256. Incompatible fingerprints for an existing channel
+  fail before callback dispatch. Renaming an event creates a different
+  channel. Stop and rebuild both sides together after changing a contract.
+  `RegisterSceneEvent` and `DeliverSceneEvent` are binding infrastructure.
+  Use the typed methods above in gameplay code.
+
 ## Scope and project model
 
 C++ owns the engine core and C# provides the scripting layer. `GenerateBindings` has been removed. Do not replace it with another per-module opt-in switch for automatic managed project eligibility.

@@ -199,7 +199,7 @@ internal sealed record ManagedProjectModel(
         return result;
     }
 
-    private static IEnumerable<string> AuthoredFiles(string root, string directory, string relative, bool source)
+    internal static IEnumerable<string> AuthoredFiles(string root, string directory, string relative, bool source)
     {
         if (string.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative))
         {

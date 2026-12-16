@@ -12,6 +12,27 @@ public sealed class ManagedProjectTests
     private static string Platform => OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux";
     private static string Architecture => OperatingSystem.IsMacOS() ? "arm64" : "x64";
 
+    [Fact]
+    public void SceneEventSchemasDistinguishOrderedFieldsAndRejectDuplicates()
+    {
+        using var fixture = new GenerationFixture();
+        var path = Path.Combine(fixture.Root, "Events.json");
+        SceneEventContract Read(string fields)
+        {
+            File.WriteAllText(path, $$"""
+                { "Progress": { {{fields}} } }
+                """);
+            return Assert.Single(SceneEventContract.Read(path));
+        }
+
+        var original = Read(" \"First\": \"int\", \"Second\": \"int\"");
+        var reordered = Read("\"Second\":\"int\",\"First\":\"int\"");
+        Assert.Equal(original.Id, reordered.Id);
+        Assert.NotEqual(original.Schema, reordered.Schema);
+        Assert.NotEqual(original.Schema, Read("\"First\":\"int\",\"Second\":\"float\"").Schema);
+        Assert.Throws<InvalidOperationException>(() => Read("\"First\":\"int\",\"First\":\"bool\""));
+    }
+
     private static string Core(GenerationFixture fixture, string settings = "", string ruleSetup = "")
     {
         var path = fixture.Module("CoreObject", settings, ruleSetup: ruleSetup);

@@ -137,6 +137,7 @@ public sealed class NativeRuntimeFixture : IAsyncLifetime
         m_fixture.CopyEngineRuntime();
         m_fixture.Module("Entry", """
             GenerateReflection = true,
+            SceneEventContract = "Events.json",
             ManagedReferences = ["libe.Engine", "libe.Slate", "libe.SlateCore"],
             PrivateDependencies = ["libe.ManagedHost", "libe.Engine", "libe.Networking", "libe.NetworkObjects", "libe.Font", "libe.Slate", "libe.SlateNullRenderer", "ThirdParty.NotoSans", "ThirdParty.FreeType"],
             PrivateDefinitions = ["LIBE_TEST_SUITE=1"],
@@ -160,6 +161,9 @@ public sealed class NativeRuntimeFixture : IAsyncLifetime
         File.WriteAllText(Path.Combine(entry, "ManagedComponents.h"), ManagedComponentFixture.Header);
         var scripts = Path.Combine(Path.GetDirectoryName(entry)!, "Scripts");
         Directory.CreateDirectory(scripts);
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(entry)!, "Events.json"), """
+            { "Progress": { "Count": "int", "Ratio": "float", "Ready": "bool" } }
+            """);
         File.WriteAllText(Path.Combine(scripts, "ComponentProbe.cs"), ManagedComponentFixture.Script);
         File.WriteAllText(Path.Combine(entry, "Entry.cpp"), GenerateDriver());
 
