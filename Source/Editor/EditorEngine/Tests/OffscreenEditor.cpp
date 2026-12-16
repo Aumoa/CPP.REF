@@ -99,6 +99,7 @@ namespace
 
 #if defined(LIBE_NATIVE_GAME_MODULE_ID)
     void VerifyGameUnload(const AssetRegistry& assets, const std::string& before, const std::string& after);
+    bool IsGameModuleMapped(const std::filesystem::path& path);
 #endif
 
     void VerifyGameplayMouseButtons(Engine& engine, GameViewport& viewport, uint32_t width, uint32_t height,
@@ -5492,6 +5493,19 @@ namespace
         actor->SetName(String(u"Author"));
         actor->GetTransform().Position = Vector3f(2, 3, 4);
         actor->BeginPlay();
+#if defined(LIBE_NATIVE_GAME_MODULE_ID)
+        const auto root = PlatformProcess::GetExecutablePath().parent_path().parent_path() / "NativeGame" / "test.Live";
+        std::string original;
+        std::ifstream(root / "current.txt") >> original;
+        Require(!original.empty() && IsGameModuleMapped(root / original), "Missing original game DLL.");
+        {
+            NativeGamePlay modules;
+            const auto producer = edit->CreateActor();
+            producer->SetName(String(u"Producer"));
+            producer->AddComponent(*modules.GetEditAssembly()->GetTypes().front())->SetTickEnabled(true);
+        }
+        edit->AddActor(factory->Construct(String(u"ReloadProbe.Receiver, test.GameScripts")));
+#endif
         const auto before = SerializeScene(*edit, factory.Get());
         const auto toggle = Click(MouseButton::Left, kWidth / 2, kToolbarHeight / 2);
         const auto play = [&]
@@ -5500,6 +5514,11 @@ namespace
             (void)engine.TickOffscreen(kWidth, kHeight + kToolbarHeight, kDeltaTime, toggle);
             const auto playing = engine.GetScene();
             Require(playing && playing != source, "Managed Play did not create its own scene.");
+#if defined(LIBE_NATIVE_GAME_MODULE_ID)
+            playing->Tick(kDeltaTime);
+            Require(playing->FindActorByName(ScriptText{String(u"Received")}) != nullptr,
+                "Game DLL event did not reach the C# actor.");
+#endif
             (void)engine.TickOffscreen(kWidth, kHeight + kToolbarHeight, kDeltaTime, toggle);
             Require(engine.GetScene() == source && !playing, "Managed Stop did not destroy the Play scene.");
         };
@@ -5553,10 +5572,22 @@ namespace
             "A C# scene restore failure replaced or changed the edit scene.");
         play();
 
+#if defined(LIBE_NATIVE_GAME_MODULE_ID)
+        // Both ends of the contract must switch to the new value on this same Play.
+        const std::filesystem::path implementation = "Source/Runtime/Live/Private/LiveComponent.cpp";
+        std::ifstream input(implementation);
+        std::string code((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        input.close();
+        code.replace(code.find("Progress{17"), 11, "Progress{19");
+        std::ofstream(implementation) << code;
+#endif
         refresh(next, u"Refresh complete.");
         Require(!edit && !actor && SerializeScene(*engine.GetScene(), factory.Get()) == before,
             "Successful C# refresh did not restore the unsaved edit scene.");
         play();
+#if defined(LIBE_NATIVE_GAME_MODULE_ID)
+        Require(!IsGameModuleMapped(root / original), "A listener kept the previous game DLL mapped.");
+#endif
     }
 
     struct Probe
@@ -5917,6 +5948,11 @@ int main(int argc, char** argv)
 
 namespace
 {
+    bool IsGameModuleMapped(const std::filesystem::path& path)
+    {
+        return GetModuleHandleW(path.c_str()) != nullptr;
+    }
+
     void VerifyGameUnload(const AssetRegistry& assets, const std::string& before, const std::string& after)
     {
         namespace fs = std::filesystem;

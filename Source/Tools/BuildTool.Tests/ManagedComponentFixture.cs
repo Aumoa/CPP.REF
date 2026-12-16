@@ -7,6 +7,7 @@ internal static class ManagedComponentFixture
         #include "Actor.h"
         #include "Component.h"
         #include "Scene.h"
+        #include "SceneEvents.generated.h"
         #include "WeakPtr.h"
         #include <stdexcept>
         #include "ManagedComponents.generated.h"
@@ -140,6 +141,39 @@ internal static class ManagedComponentFixture
             {
                 GENERATED_BODY()
             public:
+                struct Incompatible : events::Progress
+                {
+                    static constexpr int Schema = events::Progress::Schema ^ 1;
+                };
+
+                LIBEFUNCTION()
+                void CheckEvents(SharedRef<Scene> scene)
+                {
+                    const events::Progress value{-7, 0.375f, true};
+                    for (int play = 0; play < 2; ++play)
+                    {
+                        scene->BeginPlay();
+                        try
+                        {
+                            scene->Publish(Incompatible{});
+                            throw std::runtime_error("Incompatible scene event accepted.");
+                        }
+                        catch (const std::invalid_argument&)
+                        {
+                            // Rejection must leave this listener usable.
+                        }
+                        if (scene->Publish(value) != 1)
+                        {
+                            throw std::runtime_error("Expected one listener per Play.");
+                        }
+                        scene->EndPlay();
+                        if (scene->Publish(value) != 0)
+                        {
+                            throw std::runtime_error("Listener survived Stop.");
+                        }
+                    }
+                }
+
                 inline static WeakPtr<Actor> Target;
                 inline static WeakPtr<Scene> SceneTarget;
 
@@ -377,8 +411,29 @@ internal static class ManagedComponentFixture
                 }
             }
 
+            public sealed class Receiver : SceneEventActor
+            {
+                public int Calls { get; private set; }
+
+                public override void BeginPlay()
+                {
+                    Listen<Events.Progress>(value =>
+                    {
+                        Require(value == new Events.Progress(-7, 0.375f, true), "Wrong event fields.");
+                        ++Calls;
+                    });
+                }
+            }
+
             public static void Start()
             {
+                using (var scene = new Scene())
+                using (var receiver = scene.CreateActor<Receiver>())
+                using (var eventControl = new Control())
+                {
+                    eventControl.CheckEvents(scene);
+                    Require(receiver.Calls == 2, "Event delivery did not reset between plays.");
+                }
                 CheckScene();
                 CheckScriptTick();
                 CheckSlateLayoutBindings();

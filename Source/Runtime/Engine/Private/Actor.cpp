@@ -22,6 +22,19 @@ namespace libe
     {
     }
 
+    void Actor::RegisterSceneEvent(int id, int schema)
+    {
+        if (!m_scene)
+        {
+            throw std::logic_error("Scene event receivers must belong to a playing scene.");
+        }
+        m_scene->RegisterSceneEvent(*this, id, schema);
+    }
+
+    void Actor::DeliverSceneEvent(int, const ScenePropertyBytes&)
+    {
+    }
+
     void Actor::OnPointerPressed(const Vector3f&, const Vector3f&)
     {
     }

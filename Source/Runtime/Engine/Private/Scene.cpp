@@ -8,6 +8,7 @@
 #include "StaticMeshComponent.h"
 #include <algorithm>
 #include <cstdio>
+#include <map>
 
 #include <cmath>
 #include <limits>
@@ -72,6 +73,12 @@ namespace libe
 
         std::vector<Slot> Slots;
         std::vector<SharedPtr<Actor>> PlayingActors;
+        struct Channel
+        {
+            int Schema;
+            std::vector<WeakPtr<Actor>> Listeners;
+        };
+        std::map<int, Channel> Channels;
         std::shared_ptr<AssetRegistry> Assets;
         std::unique_ptr<SceneSimulation> Simulation;
         std::optional<double> PlayTimeSeconds;
@@ -171,6 +178,7 @@ namespace libe
         }
         m_state->Simulation.reset();
         m_state->PlayTimeSeconds.reset();
+        m_state->Channels.clear();
         auto actors = std::move(m_state->PlayingActors);
         for (auto it = actors.rbegin(); it != actors.rend(); ++it)
         {
@@ -192,6 +200,57 @@ namespace libe
                 }
             }
         }
+    }
+
+    void Scene::RegisterSceneEvent(Actor& actor, int id, int schema)
+    {
+        if (!m_state->PlayTimeSeconds || !std::ranges::any_of(m_state->PlayingActors,
+            [&](const auto& playing)
+            {
+                return playing.Get() == &actor;
+            }))
+        {
+            throw std::logic_error("Register scene events from BeginPlay.");
+        }
+
+        auto& channel = m_state->Channels.try_emplace(id, State::Channel{schema, {}}).first->second;
+        if (channel.Schema != schema)
+        {
+            throw std::invalid_argument("Conflicting scene event schemas.");
+        }
+        channel.Listeners.emplace_back(actor.AsRef());
+    }
+
+    std::size_t Scene::PublishSceneEvent(int id, int schema, std::span<const std::byte> payload)
+    {
+        const auto found = m_state->Channels.find(id);
+        if (found == m_state->Channels.end())
+        {
+            return 0;
+        }
+        if (found->second.Schema != schema)
+        {
+            throw std::invalid_argument("Scene event schema mismatch. Rebuild both game modules.");
+        }
+
+        const auto lifetime = BorrowLifetime();
+        // A callback may remove another actor or end this session.
+        const auto listeners = found->second.Listeners;
+        std::size_t delivered = 0;
+        for (const auto& listener : listeners)
+        {
+            if (!m_state->PlayTimeSeconds || m_state->IsClosing)
+            {
+                break;
+            }
+            auto actor = listener.Lock();
+            if (actor && actor->GetScene() == this && actor->IsActiveInHierarchy())
+            {
+                actor->DeliverSceneEvent(id, ScenePropertyBytes{payload});
+                ++delivered;
+            }
+        }
+        return delivered;
     }
 
     double Scene::GetPlayTimeSeconds() const noexcept
