@@ -1,8 +1,11 @@
 #pragma once
 
+#include "AssetMetadata.h"
 #include "AssetRegistry.h"
 #include "PropertiesEditor.h"
 #include <filesystem>
+#include <functional>
+#include <map>
 #include <memory>
 
 namespace libe
@@ -27,14 +30,18 @@ namespace libe
     public:
         using Factory = std::function<std::unique_ptr<AssetEditor>(AssetRegistry&, std::string_view,
             const std::filesystem::path&, EditHistory&)>;
+        using OpenHandler = std::function<void(const AssetMetadata&, const std::filesystem::path&)>;
 
         AssetEditorRegistry();
         void Register(std::string assetType, Factory factory);
         std::unique_ptr<AssetEditor> Create(std::string_view assetType, AssetRegistry& assets,
             std::string_view guid, const std::filesystem::path& writableRoot, EditHistory& history) const;
+        void RegisterOpenHandler(std::string_view assetType, OpenHandler handler);
+        void Open(const AssetMetadata& metadata, const std::filesystem::path& path) const;
 
     private:
         std::map<std::string, Factory, std::less<>> m_factories;
+        std::map<std::string, OpenHandler, std::less<>> m_openHandlers;
     };
 
     class MaterialAssetEditor final : public AssetEditor

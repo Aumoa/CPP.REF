@@ -2,8 +2,10 @@
 
 Properties displays the current `EditorSelection`: either a weak Actor reference
 or an asset GUID and its metadata. Selecting a Project file clears Actor selection
-and its Scene View gizmo. Assets without a specialized editor show their identity;
-selecting a Scene file does not replace the editing scene. Use Open Scene for that.
+and its Scene View gizmo. Assets without a specialized editor show their identity.
+Single-click a Scene file to inspect it or double-click to open it.
+Double-clicking uses the same [scene commands and unsaved changes prompt](Scene.md) as File →
+Open Selected Scene. During Play, Project file clicks cannot open assets.
 
 `AssetEditorRegistry` registers document factories by metadata type. It currently
 registers `MaterialAssetEditor`. An `AssetEditor` builds the existing native
@@ -11,6 +13,27 @@ registers `MaterialAssetEditor`. An `AssetEditor` builds the existing native
 Documents remain open for the workspace lifetime, retaining unsaved changes across
 Actor and asset selection changes. This is a native document extension point;
 automatic C# asset-editor discovery is not implemented.
+
+## Project double-click actions
+
+Register one native open handler per metadata type in the workspace's
+`AssetEditorRegistry`. A handler can open a dedicated editor without providing
+a Properties document factory. The workspace registers Scene as follows.
+
+```cpp
+m_assetEditorRegistry.RegisterOpenHandler(kSceneAssetType,
+    [this](const AssetMetadata&, const std::filesystem::path& path)
+    {
+        HandleSceneCommand(SceneCommand::Open, path);
+    });
+```
+
+The workspace owns these handlers. Each runs synchronously on the editor
+thread after selection. Copy the GUID or path if it is needed beyond the call.
+An unregistered type keeps its normal selection behavior. Two presses on
+the same path and GUID within 500 ms and less than five pixels apart form
+a pair. Opening waits for the second release so a drag can take precedence.
+Focus loss, an intervening command or a canceled click breaks the pair.
 
 ## Materials
 

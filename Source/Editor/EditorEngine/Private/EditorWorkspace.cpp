@@ -658,6 +658,16 @@ namespace libe
         {
             struct FloatingWindow;
             struct ProjectAssetDrag;
+            struct ProjectAssetClick
+            {
+                std::filesystem::path Path;
+                std::string Guid;
+                Vector2f Start;
+                std::chrono::steady_clock::time_point PressedAt;
+            };
+
+            static constexpr auto kDoubleClickInterval = std::chrono::milliseconds(500);
+            static constexpr float kAssetDragDistanceSquared = 25.0f;
 
         public:
             WorkspaceOverlay(const SharedRef<Widget>& root,
@@ -685,6 +695,12 @@ namespace libe
                 , m_layoutPath(std::move(layoutPath))
                 , m_openNewScene(openNewScene)
             {
+                m_assetEditorRegistry.RegisterOpenHandler(kSceneAssetType,
+                    [this](const AssetMetadata&, const std::filesystem::path& path)
+                    {
+                        HandleSceneCommand(SceneCommand::Open, path);
+                    });
+
                 if (!m_layoutPath.empty())
                 {
                     try
@@ -984,6 +1000,7 @@ namespace libe
                 if (!events.empty() && m_pointerApplication != &application)
                 {
                     CancelOutlinerDrag();
+                    m_lastAssetClick.reset();
                     m_pointer.reset();
                     m_pointerApplication = &application;
                     CloseMenu();
@@ -1006,6 +1023,13 @@ namespace libe
                         m_pointer = wheel->Position;
                     }
                     const auto* button = std::get_if<MouseButtonEvent>(&event);
+                    // Only the next press can complete the pair, even if another control consumes it.
+                    std::optional<ProjectAssetClick> previousClick;
+                    if (m_lastAssetClick && !std::holds_alternative<MouseMoveEvent>(event) &&
+                        !std::holds_alternative<MouseDeltaEvent>(event))
+                    {
+                        previousClick = std::exchange(m_lastAssetClick, std::nullopt);
+                    }
                     const bool hasPackageModal = IsPackageModalOpen();
                     if (m_playScene && m_gameViewApplication == &application)
                     {
@@ -1210,7 +1234,8 @@ namespace libe
                                 m_editorClick = true;
                                 capture.Mouse = true;
                             }
-                            else if (BeginTabPress(x, y) || ClickRenderSettings(x, y) || ClickBuildSettings(x, y) || ClickProjectBrowser(x, y) ||
+                            else if (BeginTabPress(x, y) || ClickRenderSettings(x, y) || ClickBuildSettings(x, y) ||
+                                ClickProjectBrowser(x, y, previousClick) ||
                                 ClickRegion(button->X, button->Y) ||
                                 ClickSceneView(button->X, button->Y))
                             {
@@ -3662,7 +3687,7 @@ namespace libe
                 return true;
             }
 
-            bool ClickProjectBrowser(float x, float y)
+            bool ClickProjectBrowser(float x, float y, const std::optional<ProjectAssetClick>& previousClick)
             {
                 if (!IsActiveTab(*m_project) || !IsInLayout(*m_project, **m_inputLayout) ||
                     !m_project->ContainsPoint(x, y))
@@ -3673,44 +3698,41 @@ namespace libe
 
                 auto& browser = m_project->GetBrowser();
                 const auto action = browser.Click(x, y);
-                m_pendingSceneChange.reset();
+                const auto& path = browser.GetSelectedFile();
+                // Keep a pending discard prompt across both clicks of a repeated Open.
+                if (action != ProjectBrowser::ClickResult::File || m_pendingSceneChange != path)
+                {
+                    m_pendingSceneChange.reset();
+                }
                 if (action == ProjectBrowser::ClickResult::Refresh)
                 {
                     RequestRefresh();
                 }
-                else if (action == ProjectBrowser::ClickResult::File && !m_playScene)
+                else if (action == ProjectBrowser::ClickResult::File && !m_playScene && path.extension() == ".libeasset")
                 {
-                    const auto& path = browser.GetSelectedFile();
-                    if (path.extension() == ".libeasset")
+                    try
                     {
-                        try
+                        const auto start = Vector2f(x, y);
+                        const auto pressedAt = std::chrono::steady_clock::now();
+                        auto metadata = LoadAssetMetadata(path);
+                        const bool isDoubleClick = previousClick && previousClick->Path == path &&
+                            previousClick->Guid == metadata.Guid && pressedAt - previousClick->PressedAt <= kDoubleClickInterval &&
+                            (start - previousClick->Start).LengthSquared() < kAssetDragDistanceSquared;
+
+                        // Wait for release so a second press can still start a drag.
+                        m_projectAssetDrag.emplace(ProjectAssetDrag
                         {
-                            auto metadata = LoadAssetMetadata(path);
-                            if (metadata.Type == kStaticMeshAssetType || metadata.Type == kSkeletalMeshAssetType ||
-                                metadata.Type == kMaterialAssetType || metadata.Type == kAnimationClipAssetType)
-                            {
-                                // Keep the Actor inspector available until a click becomes a drag.
-                                m_projectAssetDrag.emplace(ProjectAssetDrag
-                                {
-                                    .Metadata = std::move(metadata),
-                                    .Path = path,
-                                    .Start = Vector2f(x, y),
-                                    .Source = m_inputApplication,
-                                });
-                            }
-                            else
-                            {
-                                SelectAsset(metadata, path);
-                            }
-                        }
-                        catch (const std::runtime_error& error)
-                        {
-                            if (m_properties->GetEditor().GetRowCount() == 0)
-                            {
-                                m_properties->GetEditor().AddHeading(String(u"Could not open asset; see log"));
-                            }
-                            PlatformProcess::WriteError(error.what());
-                        }
+                            .Metadata = std::move(metadata),
+                            .Path = path,
+                            .Start = start,
+                            .PressedAt = pressedAt,
+                            .IsDoubleClick = isDoubleClick,
+                            .Source = m_inputApplication,
+                        });
+                    }
+                    catch (const std::exception& error)
+                    {
+                        ReportSceneError(u"Could not read asset metadata. See the editor log.", error);
                     }
                 }
 
@@ -3796,7 +3818,12 @@ namespace libe
                     m_pointer = *move;
                     const auto point = Vector2f(move->X, move->Y);
                     auto& drag = *m_projectAssetDrag;
-                    drag.IsActive |= (point - drag.Start).LengthSquared() >= 25.0f;
+                    drag.IsActive |= (point - drag.Start).LengthSquared() >= kAssetDragDistanceSquared;
+                    if (drag.IsActive && !drag.CanDrop())
+                    {
+                        CancelProjectAssetDrag();
+                        return true;
+                    }
                     const WindowPoint client
                     {
                         point[0], point[1],
@@ -3820,11 +3847,30 @@ namespace libe
                     }
                     if (!drag.IsActive)
                     {
+                        const auto end = Vector2f(button->X, button->Y);
+                        if ((end - drag.Start).LengthSquared() >= kAssetDragDistanceSquared)
+                        {
+                            return true;
+                        }
                         try
                         {
                             SelectAsset(drag.Metadata, drag.Path);
+                            if (drag.IsDoubleClick)
+                            {
+                                m_assetEditorRegistry.Open(drag.Metadata, drag.Path);
+                            }
+                            else
+                            {
+                                m_lastAssetClick.emplace(ProjectAssetClick
+                                {
+                                    .Path = std::move(drag.Path),
+                                    .Guid = std::move(drag.Metadata.Guid),
+                                    .Start = drag.Start,
+                                    .PressedAt = drag.PressedAt,
+                                });
+                            }
                         }
-                        catch (const std::runtime_error& error)
+                        catch (const std::exception& error)
                         {
                             ReportSceneError(u"Could not open asset. See the editor log.", error);
                         }
@@ -5474,10 +5520,18 @@ namespace libe
                 AssetMetadata Metadata;
                 std::filesystem::path Path;
                 Vector2f Start;
+                std::chrono::steady_clock::time_point PressedAt;
+                bool IsDoubleClick;
                 const PlatformApplication* Source;
                 const PlatformApplication* Target = nullptr;
                 std::optional<PropertiesEditor::FieldIndex> MaterialField;
                 bool IsActive = false;
+
+                bool CanDrop() const noexcept
+                {
+                    return Metadata.Type == kStaticMeshAssetType || Metadata.Type == kSkeletalMeshAssetType ||
+                        Metadata.Type == kMaterialAssetType || Metadata.Type == kAnimationClipAssetType;
+                }
             };
 
             struct OutlinerDrag
@@ -5543,6 +5597,7 @@ namespace libe
             std::string m_sceneGuid;
             SharedPtr<ScriptActorFactory> m_scriptActorFactory;
             std::optional<ProjectAssetDrag> m_projectAssetDrag;
+            std::optional<ProjectAssetClick> m_lastAssetClick;
             std::optional<OutlinerDrag> m_outlinerDrag;
             std::array<SharedPtr<StaticMesh>, kDeleteMenuRow> m_primitiveMeshes;
             WeakPtr<Splitter> m_captured;

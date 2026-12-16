@@ -33,6 +33,20 @@ namespace libe
         return entry == m_factories.end() ? nullptr : entry->second(assets, guid, writableRoot, history);
     }
 
+    void AssetEditorRegistry::RegisterOpenHandler(std::string_view assetType, OpenHandler handler)
+    {
+        [[maybe_unused]] const bool added = m_openHandlers.emplace(assetType, std::move(handler)).second;
+        check(added);
+    }
+
+    void AssetEditorRegistry::Open(const AssetMetadata& metadata, const std::filesystem::path& path) const
+    {
+        if (const auto entry = m_openHandlers.find(metadata.Type); entry != m_openHandlers.end())
+        {
+            entry->second(metadata, path);
+        }
+    }
+
     MaterialAssetEditor::MaterialAssetEditor(AssetRegistry& assets, SharedRef<Material> material,
         std::filesystem::path writableRoot, EditHistory& history)
         : m_assets(assets), m_material(std::move(material)), m_writableRoot(std::move(writableRoot)),
