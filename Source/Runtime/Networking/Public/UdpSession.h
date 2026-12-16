@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "UdpSocket.h"
 #include <chrono>
 #include <optional>
@@ -70,60 +71,64 @@ namespace libe
     };
 
     // Owns one nonblocking socket. Drain PollEvent after each Tick on the owning thread.
-    class UdpServer final
+    LIBE_BEGIN_HOST_API
+    class NETWORKING_API UdpServer final
     {
     public:
-        LIBE_GAME_API explicit UdpServer(Ipv4Endpoint local, size_t maxConnections, UdpSessionOptions options = {});
-        LIBE_GAME_API ~UdpServer() noexcept;
+        explicit UdpServer(Ipv4Endpoint local, size_t maxConnections, UdpSessionOptions options = {});
+        ~UdpServer() noexcept;
         UdpServer(const UdpServer&) = delete;
         UdpServer& operator=(const UdpServer&) = delete;
 
-        [[nodiscard]] LIBE_GAME_API Ipv4Endpoint GetLocalEndpoint() const noexcept;
+        [[nodiscard]] Ipv4Endpoint GetLocalEndpoint() const noexcept;
         // Socket totals survive disconnects. Per-peer stats exist only while connected.
-        [[nodiscard]] LIBE_GAME_API UdpTrafficStats GetTraffic() const noexcept;
-        [[nodiscard]] LIBE_GAME_API std::optional<UdpConnectionStats> GetStats(UdpConnectionId id) const noexcept;
-        [[nodiscard]] LIBE_GAME_API std::error_code Tick(
+        [[nodiscard]] UdpTrafficStats GetTraffic() const noexcept;
+        [[nodiscard]] std::optional<UdpConnectionStats> GetStats(UdpConnectionId id) const noexcept;
+        [[nodiscard]] std::error_code Tick(
             std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
-        [[nodiscard]] LIBE_GAME_API std::optional<UdpEvent> PollEvent();
+        [[nodiscard]] std::optional<UdpEvent> PollEvent();
 
         // Only a pending ConnectionRequested can be decided. Wait for Connected before sending.
-        [[nodiscard]] LIBE_GAME_API std::error_code Accept(UdpConnectionId id);
-        [[nodiscard]] LIBE_GAME_API std::error_code Reject(UdpConnectionId id);
-        [[nodiscard]] LIBE_GAME_API std::error_code Send(UdpConnectionId id, std::span<const std::byte> bytes);
+        [[nodiscard]] std::error_code Accept(UdpConnectionId id);
+        [[nodiscard]] std::error_code Reject(UdpConnectionId id);
+        [[nodiscard]] std::error_code Send(UdpConnectionId id, std::span<const std::byte> bytes);
         // Copies into the peer's ordered window for Tick. A full window returns operation_would_block.
-        [[nodiscard]] LIBE_GAME_API std::error_code SendReliable(UdpConnectionId id, std::span<const std::byte> bytes);
-        [[nodiscard]] LIBE_GAME_API std::error_code Disconnect(UdpConnectionId id);
+        [[nodiscard]] std::error_code SendReliable(UdpConnectionId id, std::span<const std::byte> bytes);
+        [[nodiscard]] std::error_code Disconnect(UdpConnectionId id);
 
     private:
         struct State;
         std::unique_ptr<State> m_state;
     };
+    LIBE_END_HOST_API
 
     // One connection attempt at a time. Connect copies the request and starts on the next Tick.
-    class UdpClient final
+    LIBE_BEGIN_HOST_API
+    class NETWORKING_API UdpClient final
     {
     public:
-        LIBE_GAME_API explicit UdpClient(Ipv4Endpoint local, UdpSessionOptions options = {});
-        LIBE_GAME_API ~UdpClient() noexcept;
+        explicit UdpClient(Ipv4Endpoint local, UdpSessionOptions options = {});
+        ~UdpClient() noexcept;
         UdpClient(const UdpClient&) = delete;
         UdpClient& operator=(const UdpClient&) = delete;
 
-        [[nodiscard]] LIBE_GAME_API Ipv4Endpoint GetLocalEndpoint() const noexcept;
+        [[nodiscard]] Ipv4Endpoint GetLocalEndpoint() const noexcept;
         // Socket totals include all attempts. Per-peer stats reset on reconnect.
-        [[nodiscard]] LIBE_GAME_API UdpTrafficStats GetTraffic() const noexcept;
-        [[nodiscard]] LIBE_GAME_API std::optional<UdpConnectionStats> GetStats() const noexcept;
-        [[nodiscard]] LIBE_GAME_API std::error_code Tick(
+        [[nodiscard]] UdpTrafficStats GetTraffic() const noexcept;
+        [[nodiscard]] std::optional<UdpConnectionStats> GetStats() const noexcept;
+        [[nodiscard]] std::error_code Tick(
             std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
-        [[nodiscard]] LIBE_GAME_API std::optional<UdpEvent> PollEvent();
+        [[nodiscard]] std::optional<UdpEvent> PollEvent();
 
-        [[nodiscard]] LIBE_GAME_API std::error_code Connect(Ipv4Endpoint server, std::span<const std::byte> request = {});
-        [[nodiscard]] LIBE_GAME_API std::error_code Send(std::span<const std::byte> bytes);
+        [[nodiscard]] std::error_code Connect(Ipv4Endpoint server, std::span<const std::byte> request = {});
+        [[nodiscard]] std::error_code Send(std::span<const std::byte> bytes);
         // Copies into the ordered window for Tick. A full window returns operation_would_block.
-        [[nodiscard]] LIBE_GAME_API std::error_code SendReliable(std::span<const std::byte> bytes);
-        [[nodiscard]] LIBE_GAME_API std::error_code Disconnect();
+        [[nodiscard]] std::error_code SendReliable(std::span<const std::byte> bytes);
+        [[nodiscard]] std::error_code Disconnect();
 
     private:
         struct State;
         std::unique_ptr<State> m_state;
     };
+    LIBE_END_HOST_API
 }

@@ -464,15 +464,56 @@ attachment, CameraComponent, static and skeletal mesh components, StaticMesh,
 HeightField, Asset, Material, Shader, and the Slate widget bases, Overlay,
 Border, VerticalBox, ColorBlock, TextBlock and FontFace. The DLL can use
 `PlatformProcess::GetExecutablePath()` to locate resources staged beside the
-editor. The host retains the Assets archive members that export functions
-used only by the DLL.
+editor. The host retains archive members that provide APIs used only by the DLL.
 A native game DLL can compare a clip's `AnimationClip::GetSkeletonGuid()` with
 `SkeletalMesh::GetSkeleton().GetGuid()` and sample a compatible clip using
 `AnimationClip::SampleLocalPose(skeleton, timeSeconds)`. Consume the borrowed
 pose on the owner thread before requesting another sample from that clip.
 
-Check `NativeGameApi.h` and the declarations marked `LIBE_GAME_API` for native
-exports. The DLL and host must be built for the same target and toolchain.
+#### Publishing a runtime API to a game DLL
+
+Include `"NativeGameApi.h"` and mark the class definition with the owning
+module's uppercase name plus `_API`. For example, the game can use
+`clip.GetDuration()`, `clip.IsLooping()` and `clip.GetName()` through the
+single `class ASSETS_API AnimationClip` declaration. Adding an out-of-line
+method to this class requires rebuilding the host before reloading the game.
+
+```cpp
+LIBE_BEGIN_HOST_API
+class ENGINE_API Example final
+{
+public:
+    void Start();
+    void Stop();
+};
+LIBE_END_HOST_API
+```
+
+Keep the diagnostic guards outside any `LIBECLASS()` annotation. The host
+and game share the same toolchain, target, ABI settings and dynamic CRT.
+The guards scope MSVC's class-layout warnings to that contract. They do
+not establish compatibility between different engine builds.
+
+- Replace `LIBE_GAME_API` on methods with one module annotation on the class.
+  Use the module annotation separately on free functions and nested classes
+  called from public templates. The old name remains a compatibility alias.
+- Leave implementation types, header-only values and templates unmarked.
+  Export the out-of-line helpers that templates call. Class export can
+  instantiate implicit special members, including container assignments.
+  Keep non-assignable schema builders header-only.
+- For a new module, add the empty consumer fallback in
+  [NativeGameApi.h](../Source/Runtime/Core/Public/NativeGameApi.h) and set
+  `PrivateDefinitions = ["EXAMPLE_API=LIBE_HOST_API"]` in the module compiling
+  the definitions. For header-only Platform, WindowsPlatform owns the code.
+  Use `LinkWholeArchive = context.NativeGameModule is not null` for archives
+  providing otherwise unreferenced API implementations. Preserve existing
+  whole-archive requirements.
+
+The Windows reloadable editor links these static libraries into the host
+executable. Only the defining module emits `dllexport`. Game calls resolve
+through the host import library. Prefer functions for shared state since
+this arrangement does not import data variables. Ordinary static builds
+expand the annotations to nothing. Game-only refresh keeps the engine loaded.
 
 Use `MakeShared` for widgets and pass them to the viewport or parent as
 `SharedRef<Widget>`. These containers own their children. Keep game-side

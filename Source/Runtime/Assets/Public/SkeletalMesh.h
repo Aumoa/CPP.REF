@@ -61,8 +61,9 @@ namespace libe
         uint64_t Revision = 0;
     };
 
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class SkeletalMesh final : public MeshAsset
+    class ASSETS_API SkeletalMesh final : public MeshAsset
     {
         GENERATED_BODY()
 
@@ -70,7 +71,7 @@ namespace libe
         SkeletalMesh(std::string guid, std::u8string name, const SharedRef<Skeleton>& skeleton, SkeletalMeshData data);
 
         std::u8string_view GetName() const noexcept;
-        LIBE_GAME_API const Skeleton& GetSkeleton() const;
+        const Skeleton& GetSkeleton() const;
         const SkeletalMeshData& GetData() const noexcept;
         const std::shared_ptr<const SkeletalMeshData>& GetSkinData() const noexcept;
         std::span<const SkinJointBounds> GetJointBounds() const noexcept;
@@ -83,4 +84,5 @@ namespace libe
         std::vector<SkinJointBounds> m_jointBounds;
         std::shared_ptr<const MeshGeometry> m_bindPose;
     };
+    LIBE_END_HOST_API
 }

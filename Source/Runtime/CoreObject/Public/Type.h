@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "Assembly.h"
 #include "String_.h"
 
@@ -12,7 +13,8 @@ namespace libe
     template<class T> class SharedRef;
 
     // Immutable metadata with owned UTF-16 names.
-    class Type final
+    LIBE_BEGIN_HOST_API
+    class COREOBJECT_API Type final
     {
     public:
         Type(String namespaceName, String name, String fullName,
@@ -82,4 +84,5 @@ namespace libe
         bool m_isEnum;
         const std::type_info* m_nativeType;
     };
+    LIBE_END_HOST_API
 }

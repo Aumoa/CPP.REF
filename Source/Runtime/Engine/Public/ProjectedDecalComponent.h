@@ -11,12 +11,9 @@
 namespace libe
 {
     // Runtime color projection on an explicitly selected static mesh component.
-#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
-#pragma warning(push)
-#pragma warning(disable: 4251)
-#endif
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class LIBE_GAME_API ProjectedDecalComponent final : public Component
+    class ENGINE_API ProjectedDecalComponent final : public Component
     {
         GENERATED_BODY()
 
@@ -39,7 +36,5 @@ namespace libe
         std::optional<Matrix4x4f> m_worldToProjector;
         bool m_isEnabled = true;
     };
-#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
-#pragma warning(pop)
-#endif
+    LIBE_END_HOST_API
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "Asset.h"
 #include "Transform.h"
 #include <cstdint>
@@ -16,8 +17,9 @@ namespace libe
         Transformf LocalPose;
     };
 
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class Skeleton final : public Asset
+    class ASSETS_API Skeleton final : public Asset
     {
         GENERATED_BODY()
 
@@ -34,4 +36,5 @@ namespace libe
         std::vector<SkeletonNode> m_nodes;
         std::vector<Matrix4x4f> m_referenceToModel;
     };
+    LIBE_END_HOST_API
 }

@@ -1,13 +1,15 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "SliderBase.h"
 #include "IntSlider.generated.h"
 
 namespace libe
 {
     // Horizontal integral slider. The default range is [0, 1], with a step of one.
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class IntSlider : public SliderBase
+    class SLATE_API IntSlider : public SliderBase
     {
         GENERATED_BODY()
 
@@ -27,4 +29,5 @@ namespace libe
     private:
         virtual void OnNumericValueChanged(double value) final;
     };
+    LIBE_END_HOST_API
 }

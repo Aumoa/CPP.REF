@@ -19,19 +19,20 @@ namespace libe
 
     // Native root of all engine-managed classes. This bootstrap type is maintained
     // by hand and must not include or require Object.generated.h.
-    class Object
+    LIBE_BEGIN_HOST_API
+    class COREOBJECT_API Object
     {
     public:
         Object(const Object&) = delete;
         Object(Object&&) = delete;
-        LIBE_GAME_API virtual ~Object() noexcept;
+        virtual ~Object() noexcept;
 
         Object& operator=(const Object&) = delete;
         Object& operator=(Object&&) = delete;
 
         // Only MakeShared-created objects participate in reference ownership.
-        LIBE_GAME_API const ObjectReferencer* GetReferencer() const noexcept;
-        LIBE_GAME_API bool Destroy();
+        const ObjectReferencer* GetReferencer() const noexcept;
+        bool Destroy();
 
         template<class T>
         static bool Destroy(const SharedPtr<T>& object) noexcept;
@@ -43,11 +44,11 @@ namespace libe
         template<class Self>
         SharedRef<Self> AsRef(this Self& self);
 
-        LIBE_GAME_API static const Type* StaticType() noexcept;
-        LIBE_GAME_API virtual const Type* GetType() const noexcept;
+        static const Type* StaticType() noexcept;
+        virtual const Type* GetType() const noexcept;
         // Serialize declared payload through a caller-owned archive. Runtime identity is not payload.
-        LIBE_GAME_API virtual void Serialize(Archive& archive);
-        LIBE_GAME_API static const ArchiveSchema& StaticArchiveSchema();
+        virtual void Serialize(Archive& archive);
+        static const ArchiveSchema& StaticArchiveSchema();
 #if LIBE_EDITOR
         virtual void VisitProperties(PropertyVisitor&)
         {
@@ -61,11 +62,11 @@ namespace libe
         }
 
     protected:
-        LIBE_GAME_API Object() noexcept;
+        Object() noexcept;
         // Internal lifetime bookkeeping, not a gameplay destruction callback.
-        LIBE_GAME_API virtual void OnDestroy() noexcept;
+        virtual void OnDestroy() noexcept;
         // Legacy stack/unique-owned objects return no pin. Invalid objects return none.
-        LIBE_GAME_API std::optional<ObjectBorrow<const Object>> BorrowLifetime() const noexcept;
+        std::optional<ObjectBorrow<const Object>> BorrowLifetime() const noexcept;
 
     private:
         friend Archive& operator<<(Archive& archive, Object& object);
@@ -74,6 +75,7 @@ namespace libe
         ObjectReferencer* m_referencer = nullptr;
         std::shared_ptr<const ManagedTypeInfo> m_managedType;
     };
+    LIBE_END_HOST_API
 
     Archive& operator<<(Archive& archive, Object& object);
 }

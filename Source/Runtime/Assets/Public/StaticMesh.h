@@ -13,12 +13,9 @@ namespace libe
 {
     using StaticMeshData = MeshGeometry;
 
-#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
-#pragma warning(push)
-#pragma warning(disable: 4251 4275)
-#endif
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class LIBE_GAME_API StaticMesh final : public MeshAsset
+    class ASSETS_API StaticMesh final : public MeshAsset
     {
         GENERATED_BODY()
 
@@ -38,7 +35,5 @@ namespace libe
     private:
         std::shared_ptr<const StaticMeshData> m_data;
     };
-#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
-#pragma warning(pop)
-#endif
+    LIBE_END_HOST_API
 }

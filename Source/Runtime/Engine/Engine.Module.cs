@@ -11,6 +11,8 @@ public sealed class Engine : ModuleRules
         PrivateIncludePaths = ["Private"],
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
+        PrivateDefinitions = ["ENGINE_API=LIBE_HOST_API"],
+        LinkWholeArchive = context.NativeGameModule is not null,
         PublicDefinitions = ["LIBE_WITH_ENGINE=1"],
         GenerateReflection = true,
         BindingMappings =

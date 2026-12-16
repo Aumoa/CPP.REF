@@ -12,7 +12,8 @@ namespace libe
     template<class T> class ObjectBorrow;
 
     // Owner-thread control block. Strong/weak handles and active calls retain it.
-    class ObjectReferencer final
+    LIBE_BEGIN_HOST_API
+    class COREOBJECT_API ObjectReferencer final
     {
     public:
         ObjectReferencer(const ObjectReferencer&) = delete;
@@ -24,8 +25,8 @@ namespace libe
             return m_isAlive;
         }
 
-        LIBE_GAME_API std::size_t GetStrongCount() const noexcept;
-        LIBE_GAME_API std::size_t GetWeakCount() const noexcept;
+        std::size_t GetStrongCount() const noexcept;
+        std::size_t GetWeakCount() const noexcept;
 
         // The caller must retain a handle to this control block across the query.
         bool HasFinishedDestruction() const noexcept
@@ -44,7 +45,7 @@ namespace libe
         template<class T, class... Arguments>
         friend SharedRef<T> MakeShared(Arguments&&... arguments);
 
-        LIBE_GAME_API explicit ObjectReferencer(Object& object) noexcept;
+        explicit ObjectReferencer(Object& object) noexcept;
         ~ObjectReferencer() noexcept = default;
 
         void CheckThread() const noexcept
@@ -52,11 +53,11 @@ namespace libe
             check(m_ownerThread == std::this_thread::get_id());
         }
 
-        LIBE_GAME_API void AddStrong() noexcept;
-        LIBE_GAME_API bool TryAddStrong() noexcept;
-        LIBE_GAME_API void ReleaseStrong() noexcept;
-        LIBE_GAME_API void AddWeak() noexcept;
-        LIBE_GAME_API void ReleaseWeak() noexcept;
+        void AddStrong() noexcept;
+        bool TryAddStrong() noexcept;
+        void ReleaseStrong() noexcept;
+        void AddWeak() noexcept;
+        void ReleaseWeak() noexcept;
 
         void AddBorrow()
         {
@@ -79,9 +80,9 @@ namespace libe
             }
         }
 
-        [[noreturn]] LIBE_GAME_API static void ThrowDestroyed();
-        LIBE_GAME_API void FinishBorrow() noexcept;
-        LIBE_GAME_API bool Destroy() noexcept;
+        [[noreturn]] static void ThrowDestroyed();
+        void FinishBorrow() noexcept;
+        bool Destroy() noexcept;
         void Invalidate() noexcept;
         void DestroyUnborrowed() noexcept;
         void ObjectDestroyed() noexcept;
@@ -109,4 +110,5 @@ namespace libe
         bool m_isAlive = true;
         bool m_isDeleting = false;
     };
+    LIBE_END_HOST_API
 }

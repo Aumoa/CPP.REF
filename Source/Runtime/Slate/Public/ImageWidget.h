@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "LeafWidget.h"
 #include "SlateDrawData.h"
 #include <memory>
@@ -7,8 +8,9 @@
 
 namespace libe
 {
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class ImageWidget final : public LeafWidget
+    class SLATE_API ImageWidget final : public LeafWidget
     {
         GENERATED_BODY()
 
@@ -27,4 +29,5 @@ namespace libe
         uint32_t m_width;
         uint32_t m_height;
     };
+    LIBE_END_HOST_API
 }

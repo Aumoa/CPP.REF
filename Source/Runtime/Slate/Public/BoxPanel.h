@@ -6,8 +6,9 @@
 
 namespace libe
 {
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class LIBE_GAME_API BoxPanel : public Panel
+    class SLATE_API BoxPanel : public Panel
     {
         GENERATED_BODY()
 
@@ -30,4 +31,5 @@ namespace libe
         bool m_horizontal;
         float m_spacing = 0;
     };
+    LIBE_END_HOST_API
 }

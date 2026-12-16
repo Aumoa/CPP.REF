@@ -11,6 +11,8 @@ public sealed class Font : ModuleRules
         PrivateIncludePaths = ["Private"],
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
+        PrivateDefinitions = ["FONT_API=LIBE_HOST_API"],
+        LinkWholeArchive = context.NativeGameModule is not null,
         PublicDependencies = ["libe.Core"],
         PrivateDependencies = ["ThirdParty.FreeType"],
     };

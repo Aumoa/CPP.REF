@@ -26,7 +26,7 @@ namespace libe
     };
 
     class ArchiveSchema;
-    LIBE_GAME_API uint64_t CalculateArchiveSchemaIdentity(const ArchiveSchema& schema) noexcept;
+    CORE_API uint64_t CalculateArchiveSchemaIdentity(const ArchiveSchema& schema) noexcept;
 
     // Immutable after construction; neither fields nor ordinal order can be edited by callers.
     class ArchiveSchema final

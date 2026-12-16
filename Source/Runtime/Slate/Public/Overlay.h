@@ -16,8 +16,9 @@ namespace libe
     };
 
     // Layers children in insertion order. Slots fill by default.
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class LIBE_GAME_API Overlay final : public Panel
+    class SLATE_API Overlay final : public Panel
     {
         GENERATED_BODY()
 
@@ -30,4 +31,5 @@ namespace libe
         virtual SlateSize MeasureContent() noexcept override;
         virtual void ArrangeChildren(const SlateRect& bounds) noexcept override;
     };
+    LIBE_END_HOST_API
 }

@@ -30,12 +30,9 @@ namespace libe
     // Spatial object, optionally owned by a Scene. Its transform is relative to its parent.
     // The module and editor use the same MSVC toolset, configuration ABI and dynamic CRT.
     // Actor exports its generated virtual methods along with its authored C++ methods.
-#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
-#pragma warning(push)
-#pragma warning(disable: 4251 4275)
-#endif
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class LIBE_GAME_API Actor : public Object
+    class ENGINE_API Actor : public Object
     {
         GENERATED_BODY()
 
@@ -237,11 +234,11 @@ namespace libe
         friend class Scene;
         friend class Component;
         bool InvalidateComponent(Component& component) noexcept;
-        class ComponentScope final
+        class ENGINE_API ComponentScope final
         {
         public:
-            LIBE_GAME_API explicit ComponentScope(const Actor& owner) noexcept;
-            LIBE_GAME_API ~ComponentScope() noexcept;
+            explicit ComponentScope(const Actor& owner) noexcept;
+            ~ComponentScope() noexcept;
             ComponentScope(const ComponentScope&) = delete;
             ComponentScope& operator=(const ComponentScope&) = delete;
 
@@ -281,7 +278,5 @@ namespace libe
         LIBEPROPERTY()
         Transformf m_transform;
     };
-#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
-#pragma warning(pop)
-#endif
+    LIBE_END_HOST_API
 }

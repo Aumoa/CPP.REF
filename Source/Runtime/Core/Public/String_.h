@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "TextMacros.h"
 
 // Keep engine diagnostics out of external headers parsed through String.
@@ -42,7 +43,8 @@ namespace libe
     }
 
     // An immutable, shared UTF-16 code-unit sequence. Embedded nulls are preserved.
-    class String final
+    LIBE_BEGIN_HOST_API
+    class CORE_API String final
     {
     public:
         static constexpr std::size_t NotFound = std::u16string_view::npos;
@@ -592,6 +594,7 @@ namespace libe
         friend class Archive;
         std::shared_ptr<const std::u16string> m_value;
     };
+    LIBE_END_HOST_API
 }
 
 // Support direct UTF-16 {fmt} calls without extending unrelated formatter types.

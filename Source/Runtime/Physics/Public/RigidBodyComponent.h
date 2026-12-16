@@ -1,12 +1,14 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "Component.h"
 #include "RigidBodyComponent.generated.h"
 
 namespace libe
 {
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class RigidBodyComponent final : public Component
+    class PHYSICS_API RigidBodyComponent final : public Component
     {
         GENERATED_BODY()
 
@@ -21,4 +23,5 @@ namespace libe
         LIBEPROPERTY()
         float m_mass = 1.0f;
     };
+    LIBE_END_HOST_API
 }

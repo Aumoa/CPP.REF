@@ -1,13 +1,15 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "Panel.h"
 #include "ScrollBox.generated.h"
 
 namespace libe
 {
     // Stacks content along one axis and clips it to the allocated viewport.
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class ScrollBox final : public Panel
+    class SLATE_API ScrollBox final : public Panel
     {
         GENERATED_BODY()
 
@@ -37,4 +39,5 @@ namespace libe
         float m_scrollOffset = 0;
         bool m_horizontal = false;
     };
+    LIBE_END_HOST_API
 }

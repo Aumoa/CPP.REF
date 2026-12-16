@@ -22,7 +22,8 @@ namespace libe
     };
 
     // Per-instance pose borrowed for the duration of a SkeletalMeshComponent post-process call.
-    class LIBE_GAME_API SkeletalPose final
+    LIBE_BEGIN_HOST_API
+    class ENGINE_API SkeletalPose final
     {
     public:
         SkeletalPose(const SkeletalPose&) = delete;
@@ -47,4 +48,5 @@ namespace libe
         std::span<Transformf> m_localPose;
         std::span<Matrix4x4f> m_modelPose;
     };
+    LIBE_END_HOST_API
 }

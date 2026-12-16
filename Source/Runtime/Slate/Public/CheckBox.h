@@ -1,13 +1,15 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "Button.h"
 #include "CheckBox.generated.h"
 
 namespace libe
 {
     // Optional content is a label; the square indicator is drawn independently.
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class CheckBox : public Button
+    class SLATE_API CheckBox : public Button
     {
         GENERATED_BODY()
 
@@ -30,4 +32,5 @@ namespace libe
     private:
         bool m_checked = false;
     };
+    LIBE_END_HOST_API
 }

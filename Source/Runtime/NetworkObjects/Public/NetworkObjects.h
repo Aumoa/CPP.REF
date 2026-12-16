@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "SharedRef.h"
 #include "Transform.h"
 #include "UdpMessages.h"
@@ -77,28 +78,29 @@ namespace libe
     };
 
     // One authority per simulation. Registrations are weak and confined to the Object owner thread.
-    class ServerNetworkObjects final
+    LIBE_BEGIN_HOST_API
+    class NETWORKOBJECTS_API ServerNetworkObjects final
     {
     public:
-        LIBE_GAME_API ServerNetworkObjects();
-        LIBE_GAME_API ~ServerNetworkObjects() noexcept;
+        ServerNetworkObjects();
+        ~ServerNetworkObjects() noexcept;
         ServerNetworkObjects(const ServerNetworkObjects&) = delete;
         ServerNetworkObjects& operator=(const ServerNetworkObjects&) = delete;
 
         // Feed Connected and Disconnected in event order. Removal revokes ownership without destroying objects.
-        LIBE_GAME_API bool AddConnection(UdpConnectionId connection);
-        LIBE_GAME_API bool RemoveConnection(UdpConnectionId connection) noexcept;
+        bool AddConnection(UdpConnectionId connection);
+        bool RemoveConnection(UdpConnectionId connection) noexcept;
         // Cumulative for one AddConnection to RemoveConnection interval.
-        [[nodiscard]] LIBE_GAME_API std::optional<NetworkReplicationStats> GetStats(UdpConnectionId connection) const noexcept;
+        [[nodiscard]] std::optional<NetworkReplicationStats> GetStats(UdpConnectionId connection) const noexcept;
 
         // Owner zero means no client. Invalid IDs are never issued and signal registration failure.
-        [[nodiscard]] LIBE_GAME_API NetworkId Register(const SharedRef<Object>& object, UdpConnectionId owner = 0);
+        [[nodiscard]] NetworkId Register(const SharedRef<Object>& object, UdpConnectionId owner = 0);
         // A nonzero application type selects the client factory. Register alone stays local.
-        [[nodiscard]] LIBE_GAME_API NetworkId RegisterReplicated(const SharedRef<Object>& object,
+        [[nodiscard]] NetworkId RegisterReplicated(const SharedRef<Object>& object,
             uint16_t typeId, UdpConnectionId owner = 0, NetworkRelevancy relevancy = NetworkRelevancy::All);
 
         // Change one connected peer's view on the next Flush. Ownership is independent of relevancy.
-        LIBE_GAME_API bool SetRelevant(NetworkId id, UdpConnectionId connection, bool relevant);
+        bool SetRelevant(NetworkId id, UdpConnectionId connection, bool relevant);
 
         // Save a field for current and future relevant peers. The previous value survives a failed write.
         template<class Field>
@@ -112,65 +114,67 @@ namespace libe
         }
 
         // Queue lifecycle changes and current fields. Retry on the next tick if a window fills.
-        [[nodiscard]] LIBE_GAME_API std::error_code Flush(UdpServer& server);
+        [[nodiscard]] std::error_code Flush(UdpServer& server);
 
         // Maximum records per SendTransforms call for this peer. Zero pauses movement, nullopt removes the cap.
-        LIBE_GAME_API bool SetTransformBudget(UdpConnectionId connection, std::optional<size_t> maxRecords) noexcept;
+        bool SetTransformBudget(UdpConnectionId connection, std::optional<size_t> maxRecords) noexcept;
         // Positive weight for this peer, independent of relevancy. One restores the default.
-        LIBE_GAME_API bool SetTransformPriority(NetworkId id, UdpConnectionId connection, uint32_t weight);
+        bool SetTransformPriority(NetworkId id, UdpConnectionId connection, uint32_t weight);
 
         // Before Flush, save a final pose for reliable delivery to current and future relevant peers.
         // Wake before streaming a newer pose. Fields, ownership and lifetime remain independent.
-        [[nodiscard]] LIBE_GAME_API bool SleepTransform(std::chrono::milliseconds serverTime, NetworkTransform snapshot);
-        LIBE_GAME_API bool WakeTransform(NetworkId id) noexcept;
-        [[nodiscard]] LIBE_GAME_API bool IsTransformDormant(NetworkId id) const noexcept;
+        [[nodiscard]] bool SleepTransform(std::chrono::milliseconds serverTime, NetworkTransform snapshot);
+        bool WakeTransform(NetworkId id) noexcept;
+        [[nodiscard]] bool IsTransformDormant(NetworkId id) const noexcept;
 
         // After Flush, send one frame at a strictly increasing simulation time. No retries or retained values.
-        [[nodiscard]] LIBE_GAME_API std::error_code SendTransforms(UdpServer& server,
+        [[nodiscard]] std::error_code SendTransforms(UdpServer& server,
             std::chrono::milliseconds serverTime, std::span<const NetworkTransform> snapshots);
         // Quantize ordinary motion only. Out-of-range poses use the full-precision format.
-        [[nodiscard]] LIBE_GAME_API std::error_code SendTransforms(UdpServer& server,
+        [[nodiscard]] std::error_code SendTransforms(UdpServer& server,
             std::chrono::milliseconds serverTime, std::span<const NetworkTransform> snapshots,
             TransformQuantization quantization);
 
         // Pass server events before application dispatch. Use the same time base as SendTransforms.
-        [[nodiscard]] LIBE_GAME_API NetworkObjectResult HandleTimeRequest(UdpServer& server,
+        [[nodiscard]] NetworkObjectResult HandleTimeRequest(UdpServer& server,
             const UdpEvent& event, std::chrono::milliseconds serverTime) const;
 
-        LIBE_GAME_API bool Unregister(NetworkId id) noexcept;
-        LIBE_GAME_API bool SetOwner(NetworkId id, UdpConnectionId owner) noexcept;
-        [[nodiscard]] LIBE_GAME_API UdpConnectionId GetOwner(NetworkId id) const noexcept;
-        [[nodiscard]] LIBE_GAME_API NetworkId FindId(const SharedRef<const Object>& object) const noexcept;
-        [[nodiscard]] LIBE_GAME_API SharedPtr<Object> Resolve(NetworkId id) const noexcept;
+        bool Unregister(NetworkId id) noexcept;
+        bool SetOwner(NetworkId id, UdpConnectionId owner) noexcept;
+        [[nodiscard]] UdpConnectionId GetOwner(NetworkId id) const noexcept;
+        [[nodiscard]] NetworkId FindId(const SharedRef<const Object>& object) const noexcept;
+        [[nodiscard]] SharedPtr<Object> Resolve(NetworkId id) const noexcept;
 
         // Use the sending connection from the session event, never an ID supplied by the remote message.
-        [[nodiscard]] LIBE_GAME_API SharedPtr<Object> ResolveOwned(NetworkId id, UdpConnectionId sender) const noexcept;
-        LIBE_GAME_API size_t PruneExpired() noexcept;
+        [[nodiscard]] SharedPtr<Object> ResolveOwned(NetworkId id, UdpConnectionId sender) const noexcept;
+        size_t PruneExpired() noexcept;
 
     private:
         std::error_code SendTransformFrame(UdpServer& server, std::chrono::milliseconds serverTime,
             std::span<const NetworkTransform> snapshots, const TransformQuantization* quantization);
-        LIBE_GAME_API std::error_code StoreField(NetworkId id, uint16_t fieldId,
+        std::error_code StoreField(NetworkId id, uint16_t fieldId,
             const std::function<void(Archive&)>& serialize);
         struct State;
         std::unique_ptr<State> m_state;
     };
+    LIBE_END_HOST_API
 
     // A per-session local view. Only bind identities and apply ownership changes received from the server.
-    class ClientNetworkObjects final
+    LIBE_BEGIN_HOST_API
+    class NETWORKOBJECTS_API ClientNetworkObjects final
     {
     public:
         using CreateReplica = std::function<SharedPtr<Object>(NetworkId, uint16_t typeId)>;
         using DestroyReplica = std::function<void(NetworkId, const SharedRef<Object>&)>;
 
-        LIBE_GAME_API ClientNetworkObjects();
-        LIBE_GAME_API explicit ClientNetworkObjects(size_t maxReplicas);
-        LIBE_GAME_API ~ClientNetworkObjects() noexcept;
+        ClientNetworkObjects();
+        explicit ClientNetworkObjects(size_t maxReplicas);
+        ~ClientNetworkObjects() noexcept;
         ClientNetworkObjects(const ClientNetworkObjects&) = delete;
         ClientNetworkObjects& operator=(const ClientNetworkObjects&) = delete;
 
         // Feed client events in order. Callbacks run synchronously and the application retains each replica.
-        [[nodiscard]] LIBE_GAME_API NetworkObjectResult Handle(const UdpEvent& event,
+        [[nodiscard]] NetworkObjectResult Handle(const UdpEvent& event,
             const CreateReplica& create, const DestroyReplica& destroy);
 
         // Accept only the listed fields. Apply returns true after validating and applying the value.
@@ -194,32 +198,32 @@ namespace libe
         }
 
         // Optional. After draining events, advance once per frame with the same now as client.Tick(now).
-        [[nodiscard]] LIBE_GAME_API std::error_code SyncTime(UdpClient& client,
+        [[nodiscard]] std::error_code SyncTime(UdpClient& client,
             std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
-        [[nodiscard]] LIBE_GAME_API std::optional<std::chrono::milliseconds> EstimatedServerTime(
+        [[nodiscard]] std::optional<std::chrono::milliseconds> EstimatedServerTime(
             std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) const noexcept;
         // One nondecreasing, delayed playback time for all replicas. Requires SyncTime and a transform.
-        [[nodiscard]] LIBE_GAME_API std::optional<std::chrono::milliseconds> RenderTime(
+        [[nodiscard]] std::optional<std::chrono::milliseconds> RenderTime(
             std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) noexcept;
 
         // Sample in server time. Hold endpoints outside the buffered range. Empty until a live replica has data.
-        [[nodiscard]] LIBE_GAME_API std::optional<std::chrono::milliseconds> LatestTransformTime() const noexcept;
-        [[nodiscard]] LIBE_GAME_API std::optional<Transformf> SampleTransform(NetworkId id,
+        [[nodiscard]] std::optional<std::chrono::milliseconds> LatestTransformTime() const noexcept;
+        [[nodiscard]] std::optional<Transformf> SampleTransform(NetworkId id,
             std::chrono::milliseconds renderTime) const;
 
-        [[nodiscard]] LIBE_GAME_API bool Bind(NetworkId id, const SharedRef<Object>& object, bool isLocalOwner);
-        LIBE_GAME_API bool Unbind(NetworkId id) noexcept;
-        LIBE_GAME_API bool SetLocalOwner(NetworkId id, bool isLocalOwner) noexcept;
-        [[nodiscard]] LIBE_GAME_API bool IsLocalOwner(NetworkId id) const noexcept;
-        [[nodiscard]] LIBE_GAME_API NetworkId FindId(const SharedRef<const Object>& object) const noexcept;
-        [[nodiscard]] LIBE_GAME_API SharedPtr<Object> Resolve(NetworkId id) const noexcept;
-        LIBE_GAME_API size_t PruneExpired() noexcept;
-        LIBE_GAME_API void Clear() noexcept;
+        [[nodiscard]] bool Bind(NetworkId id, const SharedRef<Object>& object, bool isLocalOwner);
+        bool Unbind(NetworkId id) noexcept;
+        bool SetLocalOwner(NetworkId id, bool isLocalOwner) noexcept;
+        [[nodiscard]] bool IsLocalOwner(NetworkId id) const noexcept;
+        [[nodiscard]] NetworkId FindId(const SharedRef<const Object>& object) const noexcept;
+        [[nodiscard]] SharedPtr<Object> Resolve(NetworkId id) const noexcept;
+        size_t PruneExpired() noexcept;
+        void Clear() noexcept;
 
     private:
         using ApplyField = std::function<bool(NetworkId, const SharedRef<Object>&, uint16_t,
             std::span<const std::byte>)>;
-        LIBE_GAME_API NetworkObjectResult HandleEvent(const UdpEvent& event,
+        NetworkObjectResult HandleEvent(const UdpEvent& event,
             const CreateReplica& create, const DestroyReplica& destroy, const ApplyField& apply);
 
         template<class Field, class Apply>
@@ -239,4 +243,5 @@ namespace libe
         struct State;
         std::unique_ptr<State> m_state;
     };
+    LIBE_END_HOST_API
 }

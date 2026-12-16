@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "HeightField.h"
 #include "MeshAsset.h"
 #include <utility>
@@ -47,11 +48,8 @@ namespace libe
 
     struct DynamicMeshState;
 
-#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
-#pragma warning(push)
-#pragma warning(disable: 4251 4275)
-#endif
-    class LIBE_GAME_API DynamicMeshUpdate final
+    LIBE_BEGIN_HOST_API
+    class ASSETS_API DynamicMeshUpdate final
     {
     public:
         // Inputs are copied during each call. Edits apply after all replacements.
@@ -77,10 +75,12 @@ namespace libe
         std::vector<Edit> m_edits;
         std::vector<std::pair<uint32_t, std::shared_ptr<const DynamicMeshSection>>> m_replacements;
     };
+    LIBE_END_HOST_API
 
     // Owner-thread runtime geometry. Create a new surface for a new source ID space.
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class LIBE_GAME_API DynamicMeshSurface final : public Object
+    class ASSETS_API DynamicMeshSurface final : public Object
     {
         GENERATED_BODY()
 
@@ -92,7 +92,5 @@ namespace libe
     private:
         std::shared_ptr<DynamicMeshState> m_state;
     };
-#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
-#pragma warning(pop)
-#endif
+    LIBE_END_HOST_API
 }

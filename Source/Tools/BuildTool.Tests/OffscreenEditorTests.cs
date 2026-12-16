@@ -123,6 +123,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                 """);
             await File.WriteAllTextAsync(Path.ChangeExtension(refreshHeader, ".cpp"), """
                 #include "LiveComponent.h"
+                #include "AnimationClip.h"
                 #include "Log.h"
                 #include "Actor.h"
                 #include "HeightField.h"
@@ -138,6 +139,14 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
 
                 void refresh_probe::LiveComponent::Tick(float deltaTime)
                 {
+                    // Use multiple previously unexported methods across the host boundary.
+                    const auto clip = libe::MakeShared<libe::AnimationClip>("", u8"Probe", "", 2.5f, true,
+                        std::vector<libe::AnimationTrack>{});
+                    if (clip->GetName() != u8"Probe" || clip->GetDuration() != 2.5f || !clip->IsLooping())
+                    {
+                        throw std::logic_error("Invalid clip values in the live game module.");
+                    }
+
                     // The editor host has no direct HeightField call to retain this archive member.
                     const libe::HeightField heightField;
                     if (heightField.GetPlan() != nullptr)

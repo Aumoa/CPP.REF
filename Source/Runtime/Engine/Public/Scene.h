@@ -29,12 +29,9 @@ namespace libe
     class StaticMesh;
 
     // Single-threaded native owner of a flat actor list.
-#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
-#pragma warning(push)
-#pragma warning(disable: 4251 4275)
-#endif
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class LIBE_GAME_API Scene final : public Object
+    class ENGINE_API Scene final : public Object
     {
         GENERATED_BODY()
 
@@ -157,11 +154,11 @@ namespace libe
         bool TryBeginActorBorrow(const Actor& actor) const noexcept;
         void EndActorBorrow() const noexcept;
 
-        class IterationScope final
+        class ENGINE_API IterationScope final
         {
         public:
-            LIBE_GAME_API explicit IterationScope(const Scene& scene);
-            LIBE_GAME_API ~IterationScope() noexcept;
+            explicit IterationScope(const Scene& scene);
+            ~IterationScope() noexcept;
             IterationScope(const IterationScope&) = delete;
             IterationScope& operator=(const IterationScope&) = delete;
 
@@ -178,7 +175,5 @@ namespace libe
 
         std::unique_ptr<State> m_state;
     };
-#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
-#pragma warning(pop)
-#endif
+    LIBE_END_HOST_API
 }

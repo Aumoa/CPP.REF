@@ -11,6 +11,8 @@ public sealed class SlateCore : ModuleRules
         PrivateIncludePaths = ["Private"],
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
+        PrivateDefinitions = ["SLATECORE_API=LIBE_HOST_API"],
+        LinkWholeArchive = context.NativeGameModule is not null,
         GenerateReflection = true,
         // Reflected GameViewport inherits Panel even when no viewport is created.
         PublicDependencies = context.TargetType == TargetType.Server

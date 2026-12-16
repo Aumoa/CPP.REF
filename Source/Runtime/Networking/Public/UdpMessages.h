@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "Archive.h"
 #include "UdpSession.h"
 #include <algorithm>
@@ -10,9 +11,9 @@ namespace libe
     namespace udp
     {
         // Keep the concrete archive backends on the engine side of the native game DLL boundary.
-        LIBE_GAME_API size_t EncodeMessage(std::span<std::byte> buffer, uint16_t id,
+        NETWORKING_API size_t EncodeMessage(std::span<std::byte> buffer, uint16_t id,
             const std::function<void(Archive&)>& serialize);
-        LIBE_GAME_API bool DecodeMessage(std::span<const std::byte> body,
+        NETWORKING_API bool DecodeMessage(std::span<const std::byte> body,
             const std::function<void(Archive&)>& serialize);
 
         // Let replication account for the actual encoded payload at the same send boundary.

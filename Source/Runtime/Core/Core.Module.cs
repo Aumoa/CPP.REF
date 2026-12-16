@@ -11,6 +11,8 @@ public sealed class Core : ModuleRules
         PrivateIncludePaths = ["Private"],
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
+        PrivateDefinitions = ["CORE_API=LIBE_HOST_API"],
+        LinkWholeArchive = context.NativeGameModule is not null,
         PublicDependencies = ["ThirdParty.fmt"],
     };
 }

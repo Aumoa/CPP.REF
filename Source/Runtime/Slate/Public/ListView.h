@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "LeafWidget.h"
 #include "TextBlock.h"
 #include <optional>
@@ -8,8 +9,9 @@
 namespace libe
 {
     // Fixed-height, single-select rows with independent scrolling and recycled visible labels.
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class ListView final : public LeafWidget
+    class SLATE_API ListView final : public LeafWidget
     {
         GENERATED_BODY()
 
@@ -52,4 +54,5 @@ namespace libe
         std::optional<std::size_t> m_selected;
         std::size_t m_first = 0;
     };
+    LIBE_END_HOST_API
 }

@@ -19,12 +19,14 @@ namespace libe
         std::vector<Vector4f> Colors0 = {};
     };
 
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class LIBE_GAME_API MeshAsset : public Asset
+    class ASSETS_API MeshAsset : public Asset
     {
         GENERATED_BODY()
 
     protected:
         using Asset::Asset;
     };
+    LIBE_END_HOST_API
 }

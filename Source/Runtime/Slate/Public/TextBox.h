@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "LeafWidget.h"
 #include "TextBlock.h"
 #include "TextBox.generated.h"
@@ -7,8 +8,9 @@
 namespace libe
 {
     // Single-line append/backspace editor. The caller routes focus and platform input.
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class TextBox final : public LeafWidget
+    class SLATE_API TextBox final : public LeafWidget
     {
         GENERATED_BODY()
 
@@ -33,4 +35,5 @@ namespace libe
         std::size_t m_maxUnits;
         SharedRef<TextBlock> m_label;
     };
+    LIBE_END_HOST_API
 }

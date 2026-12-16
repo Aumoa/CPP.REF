@@ -1,11 +1,13 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "Archive.h"
 #include <vector>
 
 namespace libe
 {
-    class MemoryWriter final : public Archive
+    LIBE_BEGIN_HOST_API
+    class CORE_API MemoryWriter final : public Archive
     {
     public:
         explicit MemoryWriter(ArchiveOptions options = ArchiveOptions()) noexcept;
@@ -18,8 +20,10 @@ namespace libe
     private:
         std::vector<std::byte> m_data;
     };
+    LIBE_END_HOST_API
 
-    class MemoryReader final : public Archive
+    LIBE_BEGIN_HOST_API
+    class CORE_API MemoryReader final : public Archive
     {
     public:
         // The source storage must remain alive and unchanged for the reader's lifetime.
@@ -33,4 +37,5 @@ namespace libe
         std::span<const std::byte> m_data;
         std::size_t m_position = 0;
     };
+    LIBE_END_HOST_API
 }

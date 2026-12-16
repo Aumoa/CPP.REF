@@ -1,13 +1,15 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "SliderBase.h"
 #include "Slider.generated.h"
 
 namespace libe
 {
     // Horizontal real-valued slider. The default range is continuous [0, 1].
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class Slider : public SliderBase
+    class SLATE_API Slider : public SliderBase
     {
         GENERATED_BODY()
 
@@ -26,4 +28,5 @@ namespace libe
     private:
         virtual void OnNumericValueChanged(double value) final;
     };
+    LIBE_END_HOST_API
 }

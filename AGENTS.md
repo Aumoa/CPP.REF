@@ -131,7 +131,8 @@ Use the following conventions consistently in project-owned C++ code. Preserve e
 | Non-public non-static data members | `m_` followed by camelCase | `m_frameIndex`, `m_width` |
 | Non-public static data members | `s_` followed by camelCase, except named constants | `s_instanceCount` |
 | Named constants | `k` followed by PascalCase | `kMaxFramesInFlight` |
-| Macros | `LIBE_` followed by UPPER_SNAKE_CASE | `LIBE_ASSERT`, `LIBE_CORE_API` |
+| Macros | `LIBE_` followed by UPPER_SNAKE_CASE | `LIBE_ASSERT`, `LIBE_EDITOR` |
+| Module exports | Uppercase module name followed by `_API` | `CORE_API`, `ASSETS_API`, `ENGINE_API` |
 | Template type parameters | Meaningful PascalCase names; `T` for simple cases | `Element`, `Allocator`, `T` |
 | Headers and sources | Match the primary type name; use `.h` and `.cpp` | `RenderDevice.h`, `RenderDevice.cpp` |
 
@@ -184,6 +185,7 @@ namespace libe::render
 
 ## Build and diagnostic macros
 
+- For [runtime APIs published to native games](Docs/NativeBuild.md#publishing-a-runtime-api-to-a-game-dll), put the owning module's export macro on the class definition by default. Annotate free functions separately. Keep templates, header-only types and implementation details unmarked.
 - Include "PlatformDefines.h" for PLATFORM_WINDOWS, PLATFORM_LINUX, PLATFORM_MACOS, PLATFORM_ANDROID and PLATFORM_IOS; each is always 0 or 1. Include "BuildConfig.h" for LIBE_BUILD_DEBUG, LIBE_BUILD_DEBUG_GAME, LIBE_BUILD_DEVELOPMENT, LIBE_BUILD_RELEASE, LIBE_EDITOR and DO_CHECK. Use #if or if constexpr for boolean flags, not defined/ifdef.
 - Keep compiler/SDK detection in portability adapters. Compiler attributes, intrinsic feature detection, SDK-required macros and generated identifiers may still use compiler facilities when necessary.
 - Use check for invariants without side effects: disabled check does not evaluate its expression. ensure always evaluates once and returns bool; enabled diagnostics report failures once per call site, without terminating. Debug, DebugGame and Development set DO_CHECK to 1. Release sets it to 0. Neither replaces required validation or supported error handling. BuildTool sets configuration flags and target-wide LIBE_EDITOR from the selected module graph.

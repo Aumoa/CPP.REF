@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "UdpSocket.h"
 #include <chrono>
 
@@ -42,21 +43,23 @@ namespace libe
     };
 
     // One caller-driven loopback relay per client. Both endpoints must already be bound to 127.0.0.1.
-    class UdpSimulator final
+    LIBE_BEGIN_HOST_API
+    class NETWORKING_API UdpSimulator final
     {
     public:
-        LIBE_GAME_API UdpSimulator(Ipv4Endpoint client, Ipv4Endpoint server, UdpSimulationOptions options = {});
-        LIBE_GAME_API ~UdpSimulator() noexcept;
+        UdpSimulator(Ipv4Endpoint client, Ipv4Endpoint server, UdpSimulationOptions options = {});
+        ~UdpSimulator() noexcept;
         UdpSimulator(const UdpSimulator&) = delete;
         UdpSimulator& operator=(const UdpSimulator&) = delete;
 
-        [[nodiscard]] LIBE_GAME_API Ipv4Endpoint GetLocalEndpoint() const noexcept;
-        [[nodiscard]] LIBE_GAME_API UdpSimulationStats GetStats() const noexcept;
-        [[nodiscard]] LIBE_GAME_API std::error_code Tick(
+        [[nodiscard]] Ipv4Endpoint GetLocalEndpoint() const noexcept;
+        [[nodiscard]] UdpSimulationStats GetStats() const noexcept;
+        [[nodiscard]] std::error_code Tick(
             std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
 
     private:
         struct State;
         std::unique_ptr<State> m_state;
     };
+    LIBE_END_HOST_API
 }

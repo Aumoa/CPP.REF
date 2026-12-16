@@ -11,12 +11,9 @@
 
 namespace libe
 {
-#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
-#pragma warning(push)
-#pragma warning(disable: 4251 4275)
-#endif
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class LIBE_GAME_API StaticMeshComponent final : public Component
+    class ENGINE_API StaticMeshComponent final : public Component
     {
         GENERATED_BODY()
 
@@ -55,7 +52,5 @@ namespace libe
         SharedPtr<Material> m_material;
         MeshViewFilter m_viewFilter;
     };
-#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
-#pragma warning(pop)
-#endif
+    LIBE_END_HOST_API
 }
