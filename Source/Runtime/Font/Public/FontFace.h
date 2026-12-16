@@ -31,12 +31,9 @@ namespace libe
         std::vector<std::byte> Coverage;
     };
 
-#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
-#pragma warning(push)
-#pragma warning(disable: 4251)
-#endif
     // CPU-only Unicode outline font face. Owns its encoded font data; UI-thread confined.
-    class LIBE_GAME_API FontFace final
+    LIBE_BEGIN_HOST_API
+    class FONT_API FontFace final
     {
     public:
         explicit FontFace(std::span<const std::byte> data);
@@ -64,7 +61,5 @@ namespace libe
         struct State;
         std::unique_ptr<State> m_state;
     };
-#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
-#pragma warning(pop)
-#endif
+    LIBE_END_HOST_API
 }

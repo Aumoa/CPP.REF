@@ -12,7 +12,7 @@ public sealed class WindowsPlatform : ModuleRules
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         PublicDependencies = ["libe.Platform"],
-        PrivateDefinitions = ["WIN32_LEAN_AND_MEAN", "NOMINMAX"],
+        PrivateDefinitions = ["WIN32_LEAN_AND_MEAN", "NOMINMAX", "PLATFORM_API=LIBE_HOST_API"],
         SourceDirectories = context.TargetType == TargetType.Server ? [] : ["Private"],
         SourceFiles = context.TargetType == TargetType.Server
             ? ["Private/WindowsPlatformProcess.cpp", "Private/WindowsPlatformLibrary.cpp"]

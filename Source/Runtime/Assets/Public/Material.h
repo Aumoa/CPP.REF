@@ -25,12 +25,9 @@ namespace libe
         Image Pixels;
     };
 
-#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
-#pragma warning(push)
-#pragma warning(disable: 4251 4275)
-#endif
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class LIBE_GAME_API Material final : public Asset
+    class ASSETS_API Material final : public Asset
     {
         GENERATED_BODY()
 
@@ -57,10 +54,8 @@ namespace libe
         std::shared_ptr<const ColorTexture> m_baseColorTexture;
         std::array<float, 3> m_reflectionTint;
     };
-#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
-#pragma warning(pop)
-#endif
+    LIBE_END_HOST_API
 
-    LIBE_GAME_API void DescribeArchive(ArchiveSchemaBuilder& builder, std::type_identity<SharedPtr<Material>>);
-    LIBE_GAME_API void SerializeArchive(Archive& archive, SharedPtr<Material>& value);
+    ASSETS_API void DescribeArchive(ArchiveSchemaBuilder& builder, std::type_identity<SharedPtr<Material>>);
+    ASSETS_API void SerializeArchive(Archive& archive, SharedPtr<Material>& value);
 }

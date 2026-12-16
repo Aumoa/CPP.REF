@@ -1,12 +1,14 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "Panel.h"
 #include "WrapBox.generated.h"
 
 namespace libe
 {
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class WrapBox final : public Panel
+    class SLATE_API WrapBox final : public Panel
     {
         GENERATED_BODY()
 
@@ -41,4 +43,5 @@ namespace libe
         float m_lineSpacing = 0;
         bool m_horizontal = true;
     };
+    LIBE_END_HOST_API
 }

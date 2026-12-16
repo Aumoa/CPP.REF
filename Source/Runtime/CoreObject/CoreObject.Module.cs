@@ -11,6 +11,8 @@ public sealed class CoreObject : ModuleRules
         PrivateIncludePaths = ["Private"],
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
+        PrivateDefinitions = ["COREOBJECT_API=LIBE_HOST_API"],
+        LinkWholeArchive = context.NativeGameModule is not null,
         PublicDependencies = ["libe.Core"],
         GenerateReflection = true,
         BindingMappings =

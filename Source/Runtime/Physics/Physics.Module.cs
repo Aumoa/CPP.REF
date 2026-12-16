@@ -15,6 +15,7 @@ public sealed class Physics : ModuleRules
     {
         Id = "libe.Physics",
         Role = ModuleRole.Runtime,
+        PrivateDefinitions = ["PHYSICS_API=LIBE_HOST_API"],
         PublicIncludePaths = ["Public"],
         PrivateIncludePaths = ["Private"],
         TestPaths = ["Tests"],

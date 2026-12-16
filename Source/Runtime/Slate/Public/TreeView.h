@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "LeafWidget.h"
 #include "TextBlock.h"
 #include <cstdint>
@@ -10,8 +11,9 @@
 namespace libe
 {
     // A scrollable tree with overridable row content and stable expansion across model updates.
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class TreeView : public LeafWidget
+    class SLATE_API TreeView : public LeafWidget
     {
         GENERATED_BODY()
 
@@ -101,4 +103,5 @@ namespace libe
         std::optional<DropTarget> m_dropIndicator;
         std::size_t m_first = 0;
     };
+    LIBE_END_HOST_API
 }

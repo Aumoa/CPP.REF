@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "Panel.h"
 #include <span>
 #include <vector>
@@ -7,8 +8,9 @@
 
 namespace libe
 {
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class GridPanel : public Panel
+    class SLATE_API GridPanel : public Panel
     {
         GENERATED_BODY()
 
@@ -59,4 +61,5 @@ namespace libe
         SlateSize m_spacing;
         bool m_uniform = false;
     };
+    LIBE_END_HOST_API
 }

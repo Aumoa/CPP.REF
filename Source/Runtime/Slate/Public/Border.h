@@ -8,8 +8,9 @@
 namespace libe
 {
     // One content child, an optional background and symmetric logical padding.
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class LIBE_GAME_API Border : public Panel
+    class SLATE_API Border : public Panel
     {
         GENERATED_BODY()
 
@@ -31,4 +32,5 @@ namespace libe
         {
         };
     };
+    LIBE_END_HOST_API
 }

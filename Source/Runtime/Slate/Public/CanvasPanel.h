@@ -1,12 +1,14 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "Panel.h"
 #include "CanvasPanel.generated.h"
 
 namespace libe
 {
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class CanvasPanel final : public Panel
+    class SLATE_API CanvasPanel final : public Panel
     {
         GENERATED_BODY()
 
@@ -22,4 +24,5 @@ namespace libe
     private:
         SlateRect GetSlotBounds(std::size_t index, SlateSize desired) const noexcept;
     };
+    LIBE_END_HOST_API
 }

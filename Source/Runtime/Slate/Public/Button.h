@@ -1,12 +1,14 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "Border.h"
 #include "Button.generated.h"
 
 namespace libe
 {
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class Button : public Border
+    class SLATE_API Button : public Border
     {
         GENERATED_BODY()
 
@@ -52,4 +54,5 @@ namespace libe
         bool m_hovered = false;
         bool m_pressed = false;
     };
+    LIBE_END_HOST_API
 }

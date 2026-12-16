@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "Component.h"
 #include "Vector.h"
 #include "NumericsArchive.h"
@@ -7,8 +8,9 @@
 
 namespace libe
 {
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class DirectionalLightComponent : public Component
+    class ENGINE_API DirectionalLightComponent : public Component
     {
         GENERATED_BODY()
 
@@ -30,4 +32,5 @@ namespace libe
         LIBEPROPERTY()
         float m_intensity = 1.0f;
     };
+    LIBE_END_HOST_API
 }

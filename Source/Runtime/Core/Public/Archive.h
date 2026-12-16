@@ -33,7 +33,8 @@ namespace libe
     };
 
     // Format-independent typed values. The enclosing file/record owns its schema and version.
-    class Archive
+    LIBE_BEGIN_HOST_API
+    class CORE_API Archive
     {
     public:
         virtual ~Archive() noexcept = default;
@@ -110,10 +111,10 @@ namespace libe
             return *this;
         }
 
-        LIBE_GAME_API Archive& operator<<(bool& value);
-        LIBE_GAME_API Archive& operator<<(float& value);
-        LIBE_GAME_API Archive& operator<<(double& value);
-        LIBE_GAME_API Archive& operator<<(String& value);
+        Archive& operator<<(bool& value);
+        Archive& operator<<(float& value);
+        Archive& operator<<(double& value);
+        Archive& operator<<(String& value);
 
         template<class T>
             requires (std::is_enum_v<T> && !std::is_const_v<T>)
@@ -266,11 +267,11 @@ namespace libe
             }
         }
 
-        LIBE_GAME_API bool BeginSlot(std::size_t index);
-        LIBE_GAME_API void PopSlot() noexcept;
-        LIBE_GAME_API void ValidateFrame() const;
+        bool BeginSlot(std::size_t index);
+        void PopSlot() noexcept;
+        void ValidateFrame() const;
         void ValidateValue(ArchiveScalar kind, std::size_t width);
-        LIBE_GAME_API void SerializeScalar(ArchiveScalar kind, std::span<std::byte> bytes);
+        void SerializeScalar(ArchiveScalar kind, std::span<std::byte> bytes);
         std::vector<Frame> m_frames;
         std::size_t m_typeDepth = 0;
         ArchiveMode m_mode;
@@ -278,4 +279,5 @@ namespace libe
         const void* m_readContext = nullptr;
         const std::type_info* m_readContextType = nullptr;
     };
+    LIBE_END_HOST_API
 }

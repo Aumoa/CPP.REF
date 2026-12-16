@@ -6,8 +6,9 @@
 
 namespace libe
 {
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class LIBE_GAME_API VerticalBox final : public BoxPanel
+    class SLATE_API VerticalBox final : public BoxPanel
     {
         GENERATED_BODY()
 
@@ -17,4 +18,5 @@ namespace libe
         {
         }
     };
+    LIBE_END_HOST_API
 }

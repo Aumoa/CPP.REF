@@ -20,12 +20,9 @@ namespace libe
     };
 
     // One runtime UI tree shared by the editor game surface and the standalone screen.
-#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
-#pragma warning(push)
-#pragma warning(disable: 4251 4275)
-#endif
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class LIBE_GAME_API GameViewport final : public Panel
+    class ENGINE_API GameViewport final : public Panel
     {
         GENERATED_BODY()
 
@@ -113,7 +110,5 @@ namespace libe
         float m_mouseLookWheelDelta = 0;
         MouseLookMode m_mouseLookMode = MouseLookMode::Disabled;
     };
-#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
-#pragma warning(pop)
-#endif
+    LIBE_END_HOST_API
 }

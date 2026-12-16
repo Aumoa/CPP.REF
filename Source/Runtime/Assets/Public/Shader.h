@@ -34,12 +34,9 @@ namespace libe
         std::optional<std::size_t> ScaleSlot;
     };
 
-#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
-#pragma warning(push)
-#pragma warning(disable: 4251 4275)
-#endif
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class LIBE_GAME_API Shader final : public Asset
+    class ASSETS_API Shader final : public Asset
     {
         GENERATED_BODY()
 
@@ -88,7 +85,5 @@ namespace libe
         uint32_t m_rayId;
         uint64_t m_parameterSchemaIdentity;
     };
-#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
-#pragma warning(pop)
-#endif
+    LIBE_END_HOST_API
 }

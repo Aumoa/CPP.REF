@@ -1,13 +1,15 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "Panel.h"
 #include "SizeBox.generated.h"
 
 namespace libe
 {
     // Overrides the desired size along either axis. The allocated rectangle comes from the parent.
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class SizeBox final : public Panel
+    class SLATE_API SizeBox final : public Panel
     {
         GENERATED_BODY()
 
@@ -28,4 +30,5 @@ namespace libe
             -1, -1,
         };
     };
+    LIBE_END_HOST_API
 }

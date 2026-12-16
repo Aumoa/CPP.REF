@@ -26,8 +26,9 @@ namespace libe
         std::vector<AnimationKey<3>> Scales;
     };
 
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class AnimationClip final : public Asset
+    class ASSETS_API AnimationClip final : public Asset
     {
         GENERATED_BODY()
 
@@ -36,12 +37,12 @@ namespace libe
             std::vector<AnimationTrack> tracks);
 
         std::u8string_view GetName() const noexcept;
-        LIBE_GAME_API std::string_view GetSkeletonGuid() const noexcept;
+        std::string_view GetSkeletonGuid() const noexcept;
         float GetDuration() const noexcept;
         bool IsLooping() const noexcept;
 
         // Time is in seconds. Consume the borrowed owner-thread pose before requesting another sample.
-        LIBE_GAME_API std::span<const Transformf> SampleLocalPose(const Skeleton& skeleton, float time) const;
+        std::span<const Transformf> SampleLocalPose(const Skeleton& skeleton, float time) const;
         std::span<const Matrix4x4f> SampleModelPose(const Skeleton& skeleton, float time) const;
 
     private:
@@ -56,4 +57,5 @@ namespace libe
         mutable std::vector<Transformf> m_sampledLocalPose;
         mutable std::vector<Matrix4x4f> m_sampledPose;
     };
+    LIBE_END_HOST_API
 }

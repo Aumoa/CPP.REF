@@ -7,8 +7,9 @@
 
 namespace libe
 {
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class LIBE_GAME_API CameraComponent : public Component
+    class ENGINE_API CameraComponent : public Component
     {
         GENERATED_BODY()
 
@@ -33,4 +34,5 @@ namespace libe
         Camera m_camera;
         const uint64_t m_viewId;
     };
+    LIBE_END_HOST_API
 }

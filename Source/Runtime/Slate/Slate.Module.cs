@@ -11,6 +11,8 @@ public sealed class Slate : ModuleRules
         PrivateIncludePaths = ["Private"],
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
+        PrivateDefinitions = ["SLATE_API=LIBE_HOST_API"],
+        LinkWholeArchive = context.NativeGameModule is not null,
         GenerateReflection = true,
         PrivateDependencies = ["ThirdParty.NotoSans", "libe.Platform"],
         RuntimeAssets = ["Licenses/NotoSans.OFL.txt"],

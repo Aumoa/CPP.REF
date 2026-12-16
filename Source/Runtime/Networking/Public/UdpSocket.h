@@ -44,24 +44,26 @@ namespace libe
     };
 
     // One caller-owned, nonblocking IPv4 socket. Serialize access with destruction.
-    class UdpSocket final
+    LIBE_BEGIN_HOST_API
+    class NETWORKING_API UdpSocket final
     {
     public:
         // Binds immediately. Port zero requests an ephemeral port. Throws std::system_error on failure.
-        LIBE_GAME_API explicit UdpSocket(Ipv4Endpoint local);
-        LIBE_GAME_API ~UdpSocket() noexcept;
+        explicit UdpSocket(Ipv4Endpoint local);
+        ~UdpSocket() noexcept;
         UdpSocket(const UdpSocket&) = delete;
         UdpSocket& operator=(const UdpSocket&) = delete;
 
-        [[nodiscard]] LIBE_GAME_API Ipv4Endpoint GetLocalEndpoint() const noexcept;
-        [[nodiscard]] LIBE_GAME_API std::error_code SendTo(Ipv4Endpoint peer, std::span<const std::byte> bytes) noexcept;
+        [[nodiscard]] Ipv4Endpoint GetLocalEndpoint() const noexcept;
+        [[nodiscard]] std::error_code SendTo(Ipv4Endpoint peer, std::span<const std::byte> bytes) noexcept;
 
         // operation_would_block means no packet. message_size consumes and discards a truncated packet.
         // Only on success are Sender and the first Size bytes valid. Size may be zero.
-        [[nodiscard]] LIBE_GAME_API UdpReceiveResult ReceiveFrom(std::span<std::byte> buffer) noexcept;
+        [[nodiscard]] UdpReceiveResult ReceiveFrom(std::span<std::byte> buffer) noexcept;
 
     private:
         struct State;
         std::unique_ptr<State> m_state;
     };
+    LIBE_END_HOST_API
 }

@@ -1,12 +1,14 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "LeafWidget.h"
 #include "Spacer.generated.h"
 
 namespace libe
 {
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class Spacer final : public LeafWidget
+    class SLATE_API Spacer final : public LeafWidget
     {
         GENERATED_BODY()
 
@@ -20,4 +22,5 @@ namespace libe
     private:
         SlateSize m_size;
     };
+    LIBE_END_HOST_API
 }

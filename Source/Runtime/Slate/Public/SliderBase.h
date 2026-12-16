@@ -1,13 +1,15 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "LeafWidget.h"
 #include "SliderBase.generated.h"
 
 namespace libe
 {
     // Shared track, input and drag behavior for the typed sliders.
+    LIBE_BEGIN_HOST_API
     LIBECLASS()
-    class SliderBase : public LeafWidget
+    class SLATE_API SliderBase : public LeafWidget
     {
         GENERATED_BODY()
 
@@ -68,4 +70,5 @@ namespace libe
         bool m_dragging = false;
         bool m_enabled = true;
     };
+    LIBE_END_HOST_API
 }
