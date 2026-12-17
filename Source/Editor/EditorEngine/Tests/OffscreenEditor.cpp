@@ -4550,6 +4550,44 @@ namespace
                 "The new projector failed to return to the offscreen receiver.");
             decal->SetEnabled(false);
             Require(sample(1.0f, 1.0f) == trough, "Disabling the decal did not restore transmission.");
+
+            // Replacing an image with the same asset identity must sample new pixels.
+            // A live, hidden mask can return without uploading the atlas again.
+            const auto mask = [](uint8_t alpha)
+            {
+                const std::array<uint8_t, 22> tga
+                {
+                    0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 0x28,
+                    255, 255, 255, alpha,
+                };
+                return std::make_shared<ColorTexture>(ColorTexture
+                {
+                    .Guid = {},
+                    .Pixels = Image::Decode(std::as_bytes(std::span(tga))),
+                });
+            };
+            const auto tint = decal->GetMaterial().Tint;
+            const auto opaque = mask(255);
+            decal->SetMaterial({.Tint = tint, .Texture = opaque});
+            decal->SetEnabled(true);
+            Require(sample(1.0f, 1.0f) == marked, "White transmission mask changed the decal.");
+            decal->SetMaterial({.Tint = tint, .Texture = mask(0)});
+            const std::weak_ptr<const ColorTexture> replaced = decal->GetMaterial().Texture;
+            Require(sample(1.0f, 1.0f) == trough, "The new transparent mask sampled the old atlas entry.");
+            decal->SetEnabled(false);
+            decal->SetMaterial({.Tint = tint, .Texture = opaque});
+            Require(replaced.expired(), "The atlas retained the replaced mask.");
+
+            profiler->SetEnabled(true);
+            Require(sample(1.0f, 1.0f) == trough, "A cached mask kept a hidden decal visible.");
+            decal->SetEnabled(true);
+            Require(sample(1.0f, 1.0f) == marked, "Restoring a cached mask lost its color.");
+            const auto restored = profiler->Read();
+            profiler->SetEnabled(false);
+            Require(!PLATFORM_WINDOWS || (restored.Preparation && restored.Preparation->RayColorAtlasBytes == 0),
+                "Restoring a resident mask reuploaded the atlas.");
+            decal->SetEnabled(false);
+            decal->SetMaterial({.Tint = tint});
         }
     }
 

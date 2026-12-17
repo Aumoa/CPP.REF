@@ -506,6 +506,10 @@ namespace libe
         {
             return entry.first.expired();
         });
+        std::erase_if(m_rayColorRegions, [](const auto& entry)
+        {
+            return entry.second.Source.expired();
+        });
     }
 
     StaticMeshRenderer::MeshEntry& StaticMeshRenderer::GetMesh(RhiDevice& device, const StaticMeshInstance& instance)
@@ -883,63 +887,123 @@ namespace libe
         }
         std::ranges::sort(sources, std::ranges::less{}, &std::shared_ptr<const ColorTexture>::get);
         sources.erase(std::unique(sources.begin(), sources.end()), sources.end());
-        if (m_rayColors && sources == m_rayColorSources)
+
+        // Admit the same sources as a dense atlas, regardless of the cache's history.
+        const auto dimension = std::bit_floor(device.GetInfo().MaxTextureDimension);
+        const auto capacity = std::size_t(dimension) * dimension;
+        std::size_t active = 0;
+        std::size_t missing = 0;
+        std::size_t hits = 0;
+        const auto resident = [&](const auto& source)
+        {
+            const auto found = m_rayColorRegions.find(source.get());
+            return found != m_rayColorRegions.end() && !found->second.Source.expired();
+        };
+        const auto dropped = std::erase_if(sources, [&](const auto& source)
+        {
+            const auto size = source->Pixels.GetPixels().size_bytes() / 4;
+            if (size > capacity - active)
+            {
+                return true;
+            }
+            active += size;
+            if (resident(source))
+            {
+                ++hits;
+            }
+            else
+            {
+                missing += size;
+            }
+            return false;
+        });
+        ensure(dropped == 0);
+
+        // Keep at most 2 MiB of inactive texels (including slack/padding) and
+        // cap metadata independently for scenes with many one-pixel textures.
+        constexpr std::size_t kReserveTexels = 1024 * 1024 / 4;
+        constexpr std::size_t kMaxIdleSources = 256;
+        const auto allocated = std::size_t(m_rayColorWidth) * m_rayColorHeight;
+        const auto used = std::size_t(m_rayColorWidth) * m_rayColorUsedRows;
+        const bool reuse = m_rayColors && missing <= allocated - used &&
+            allocated <= active + 2 * kReserveTexels && m_rayColorRegions.size() <= hits + kMaxIdleSources;
+        if (reuse && missing == 0)
         {
             return;
         }
 
         const detail::PreparationTimer atlas(&RhiRenderPreparation::RayColorAtlasMs);
-        // Pack source texels in a linear stream. The shader clamps within each source image,
-        // so adjoining images need neither padding nor resampling.
-        const auto dimension = std::bit_floor(device.GetInfo().MaxTextureDimension);
-        const auto capacity = std::size_t(dimension) * dimension;
+        if (active == 0)
+        {
+            m_rayColors = GetBaseColorTexture(device, nullptr);
+            m_rayColorRegions.clear();
+            m_rayColorWidth = m_rayColorHeight = m_rayColorUsedRows = 0;
+            return;
+        }
+
+        // Append only to untouched rows. Even a recorded, unsubmitted draw can
+        // still sample every previous offset. Compaction always uses a new texture.
+        const auto width = reuse ? m_rayColorWidth :
+            std::bit_ceil(static_cast<uint32_t>(std::min<std::size_t>(dimension, active)));
+        const auto firstRow = reuse ? m_rayColorUsedRows : 0u;
+        const auto count = reuse ? missing : active;
+        const auto rows = static_cast<uint32_t>((count + width - 1) / width);
+        const auto spare = std::min(std::max(rows / 8, 1u), static_cast<uint32_t>(kReserveTexels / width));
+        const auto uploadRows = reuse ? rows : std::min(dimension, rows + spare);
+        std::vector<std::byte> pixels(std::size_t(width) * uploadRows * 4);
         decltype(m_rayColorRegions) regions;
-        std::size_t count = 0;
+        uint32_t offset = 0;
         for (const auto& source : sources)
         {
-            const auto width = source->Pixels.GetWidth();
-            const auto height = source->Pixels.GetHeight();
-            const auto size = std::size_t(width) * height;
-            if (size <= capacity - count)
+            if (reuse && resident(source))
             {
-                regions.emplace(source.get(), std::array
-                {
-                    static_cast<uint32_t>(count) + 1u, width, height,
-                });
-                count += size;
+                continue;
+            }
+
+            const auto& image = source->Pixels;
+            regions.emplace(source.get(), RayColorRegion
+            {
+                .Source = source,
+                .Texels = {firstRow * width + offset + 1u, image.GetWidth(), image.GetHeight()},
+            });
+            std::ranges::copy(image.GetPixels(), pixels.begin() + std::size_t(offset) * 4);
+            offset += image.GetWidth() * image.GetHeight();
+        }
+
+        if (auto* stats = detail::PreparationCapture::Current())
+        {
+            stats->RayColorAtlasBytes += pixels.size();
+        }
+        if (reuse)
+        {
+            m_rayColors->Update(RhiTextureRegion
+            {
+                .Y = firstRow,
+                .Width = width,
+                .Height = rows,
+                .Pixels = pixels,
+            });
+            for (auto& [key, region] : regions)
+            {
+                m_rayColorRegions.insert_or_assign(key, std::move(region));
             }
         }
-        ensure(regions.size() == sources.size());
-
-        auto texture = count == 0 ? GetBaseColorTexture(device, nullptr) : std::make_shared<RhiTexture>();
-        if (count != 0)
+        else
         {
-            const auto width = std::bit_ceil(static_cast<uint32_t>(std::min<std::size_t>(dimension, count)));
-            const auto height = static_cast<uint32_t>((count + width - 1u) / width);
-            std::vector<std::byte> pixels(std::size_t(width) * height * 4);
-            if (auto* stats = detail::PreparationCapture::Current())
-            {
-                stats->RayColorAtlasBytes += pixels.size();
-            }
-            for (const auto& source : sources)
-            {
-                if (const auto region = regions.find(source.get()); region != regions.end())
-                {
-                    std::ranges::copy(source->Pixels.GetPixels(), pixels.begin() + (region->second[0] - 1u) * 4u);
-                }
-            }
+            auto texture = std::make_shared<RhiTexture>();
             texture->Initialize(device, RhiTextureDesc
             {
                 .Width = width,
-                .Height = height,
+                .Height = uploadRows,
                 .Pixels = pixels,
                 .Format = RhiTextureFormat::Rgba8Srgb,
             });
+            m_rayColors = std::move(texture);
+            m_rayColorRegions = std::move(regions);
+            m_rayColorWidth = width;
+            m_rayColorHeight = uploadRows;
         }
-
-        m_rayColorSources = std::move(sources);
-        m_rayColorRegions = std::move(regions);
-        m_rayColors = std::move(texture);
+        m_rayColorUsedRows = firstRow + rows;
     }
 
     const std::shared_ptr<RhiPipeline>& StaticMeshRenderer::GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh,
@@ -1305,7 +1369,7 @@ namespace libe
                 {
                     .WorldToProjector = {},
                     .Tint = tint,
-                    .Texture = decal.Material.Texture ? region->second : std::array<uint32_t, 3>(),
+                    .Texture = decal.Material.Texture ? region->second.Texels : std::array<uint32_t, 3>(),
                 };
                 for (std::size_t axis = 0; axis < 3; ++axis)
                 {
@@ -1458,7 +1522,7 @@ namespace libe
                     .Mask = overlay ? kRhiSurfaceOverlayRayMask : mask,
                     .VertexUvs = surface && (translucent || usesRayColors) ? mesh.VertexUvs : nullptr,
                 };
-                const auto textureRegion = hasRayColor ? colorRegion->second : std::array<uint32_t, 3>();
+                const auto textureRegion = hasRayColor ? colorRegion->second.Texels : std::array<uint32_t, 3>();
 
                 if (normalToWorld)
                 {
@@ -2001,7 +2065,7 @@ namespace libe
         m_colorTextures.clear();
         m_decalTextures.clear();
         m_whiteTexture.reset();
-        m_rayColorSources.clear();
+        m_rayColorWidth = m_rayColorHeight = m_rayColorUsedRows = 0;
         m_rayColorRegions.clear();
         m_rayColors.reset();
         m_lighting.reset();

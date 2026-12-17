@@ -200,6 +200,21 @@ it reaches a decal receiver. The ray path uses the shared color texture atlas
 for masks and texture colors. Shadow, AO and secondary reflection hit shading
 use the underlying receiver surface.
 
+Keep the same immutable `ColorTexture` when toggling a projector with
+`SetEnabled`. Supply a new image object to replace its pixels, even for the
+same asset GUID. The renderer holds weak image identities. Only active
+projections enter the hit table, so a cached mask cannot keep a decal visible.
+
+The packed RGBA8 atlas reserves about one eighth of its rows for additions
+(at least one row when possible, up to 1 MiB and the device limit).
+A miss appends all new images in one rectangular update of unused rows.
+This preserves offsets and pixels referenced by earlier draws. Running out
+of rows, retaining over 2 MiB beyond the active payload (including padding
+and slack), or retaining over 256 inactive images triggers a fresh dense
+pack of the current set. Admission still uses the full device limit.
+These bounds apply when preparing the current atlas. Previously recorded
+frames may retain older GPU textures until their commands complete.
+
 D3D12 can reuse the static vertex rows while projectors move and the table layout
 stays stable. Changing the number of active projections can change the layout.
 
@@ -916,10 +931,13 @@ views. Vulkan and Metal leave these additional fields empty.
   resources at their requested widths, including associated normal/link storage.
   `PipelineReleaseMs` covers pipeline state destruction during recording, including
   BufferReleaseMs for geometry buffer references. BufferReferencesReleased
-  counts references, so shared resources can outlive a release. RayColorAtlasMs
-  covers rebuilding the ray base color atlas, including any texture upload.
-  RayColorAtlasBytes counts packed output including padding.
-  `TextureUploadMs` includes the synchronous upload fence poll (`UploadWaitMs`).
+  counts references, so shared resources can outlive a release.
+  `RayColorAtlasMs` covers appending rows or rebuilding the ray color atlas,
+  including the synchronous upload. `RayColorAtlasBytes` counts only the
+  uploaded atlas rows including padding and any newly allocated spare rows.
+  A fully resident set skips this work (zero bytes and no atlas interval).
+  The raster decal texture is a separate upload on first use.
+  `TextureUploadMs` includes the synchronous fence wait (`UploadWaitMs`).
   Texture bytes count source pixels. Driver-internal waits are charged to their
   enclosing calls. These counters exclude allocations during backend encoding.
 - RayCacheReplaceMs covers replacing the ray scene after ExecuteCommandLists,
