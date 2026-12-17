@@ -119,6 +119,7 @@ namespace libe
         {
             ComPtr<ID3D12Resource> Acceleration;
             ComPtr<ID3D12Resource> Surfaces;
+            RhiRaySurfaceLayout Layout;
             std::vector<RhiRayInstance> Instances;
         };
         std::shared_ptr<RayScene> RayCache;
@@ -934,8 +935,9 @@ namespace libe
         temporary.push_back(std::move(upload));
         auto result = std::make_shared<RayScene>();
         const auto buildStart = GpuTimer.CpuNow();
-        const auto surfaces = RayCache ? BuildRaySurfaceUpdate(instances, RayCache->Instances) :
-            BuildRaySurfaceTable(instances);
+        const RhiRaySurfaceLayout empty;
+        auto surfaces = BuildRaySurfaceUpdate(instances, RayCache ? RayCache->Layout : empty);
+        result->Layout = std::move(surfaces.Layout);
         GpuTimer.EndCpu(RhiCpuPass::RaySurfaceBuild, buildStart);
         const auto uploadStart = GpuTimer.CpuNow();
         const auto uploadBytes = surfaces.Rows.size() * sizeof(RhiRaySurfaceRow);
@@ -944,15 +946,15 @@ namespace libe
         Check(surfaceUpload->Map(0, &noReads, &mapped), "Map ray surface table");
         std::memcpy(mapped, surfaces.Rows.data(), uploadBytes);
         surfaceUpload->Unmap(0, nullptr);
-        GpuTimer.SetRaySurfaceUploadBytes(uploadBytes);
+        GpuTimer.RecordSurfaceUpload(uploadBytes, uploadBytes - surfaces.Uploads.front().Count * sizeof(RhiRaySurfaceRow),
+            surfaces.RowCount, surfaces.Rebuild);
 
-        // The previous submission's fence has completed. The immutable middle
-        // range stays resident between the mutable prefix and GPU normal tail.
+        // This target waits for its previous submission before reusing any ranges.
         constexpr auto kSurfaceRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
             D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         const auto surfaceBytes = surfaces.RowCount * sizeof(RhiRaySurfaceRow);
         GpuTimer.Start(Commands.Get(), RhiGpuPass::RaySurfaceCopy);
-        if (surfaces.ReusesStaticRows)
+        if (surfaces.Rebuild == RaySurfaceRebuild::NotRequired)
         {
             result->Surfaces = RayCache->Surfaces;
             check(result->Surfaces->GetDesc().Width == surfaceBytes);
@@ -965,7 +967,11 @@ namespace libe
                 D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST);
         }
 
-        list->CopyBufferRegion(result->Surfaces.Get(), 0, surfaceUpload.Get(), 0, uploadBytes);
+        for (const auto& range : surfaces.Uploads)
+        {
+            list->CopyBufferRegion(result->Surfaces.Get(), range.Destination * sizeof(RhiRaySurfaceRow),
+                surfaceUpload.Get(), range.Source * sizeof(RhiRaySurfaceRow), range.Count * sizeof(RhiRaySurfaceRow));
+        }
         for (const auto& copy : surfaces.SkinNormals)
         {
             const auto copyRows = [&](uint32_t first, uint32_t count)

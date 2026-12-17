@@ -106,20 +106,44 @@ namespace libe
         uint64_t Revision = 0;
     };
 
+    struct RhiRaySurfaceLayout
+    {
+        struct Block
+        {
+            // Retain the immutable array or GPU geometry while its address is a cache key.
+            std::shared_ptr<const void> Source;
+            uint32_t First;
+            uint32_t Count;
+            uint64_t Revision;
+        };
+
+        uint32_t Capacity = 0;
+        uint32_t PrefixCapacity = 0;
+        std::vector<Block> Blocks;
+    };
+
     struct RhiRaySurfaceTable
     {
         std::vector<RhiRaySurfaceRow> Rows;
         std::vector<RhiRayNormalCopy> SkinNormals;
         uint32_t RowCount;
-        bool ReusesStaticRows = false;
+        struct Upload
+        {
+            uint32_t Source;
+            uint32_t Destination;
+            uint32_t Count;
+        };
+
+        std::vector<Upload> Uploads;
+        RhiRaySurfaceLayout Layout;
+        RaySurfaceRebuild Rebuild = RaySurfaceRebuild::NotRequired;
     };
 
     RhiRaySurfaceTable BuildRaySurfaceTable(std::span<const RhiRayInstance> instances);
 
-    // If resident describes the destination's completed table and its layout matches,
-    // Rows only contains the mutable prefix. GPU-generated normals still need copying.
+    // Pack changed CPU rows for the target's completed layout. Publish Layout after submission.
     RhiRaySurfaceTable BuildRaySurfaceUpdate(std::span<const RhiRayInstance> instances,
-        std::span<const RhiRayInstance> resident);
+        const RhiRaySurfaceLayout& resident);
 
     struct RhiVertexRange
     {

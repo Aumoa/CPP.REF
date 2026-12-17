@@ -102,9 +102,12 @@ namespace libe
             m_timings.RayInstanceCount = count;
         }
 
-        void SetRaySurfaceUploadBytes(uint64_t bytes)
+        void RecordSurfaceUpload(uint64_t bytes, uint64_t staticBytes, uint32_t capacity, RaySurfaceRebuild reason)
         {
             m_timings.RaySurfaceUploadBytes = bytes;
+            m_timings.RaySurfaceStaticUploadBytes = staticBytes;
+            m_timings.RaySurfaceCapacityRows = capacity;
+            m_timings.SurfaceRebuild = reason;
         }
 
         void Start(ID3D12GraphicsCommandList* commands, RhiGpuPass pass)

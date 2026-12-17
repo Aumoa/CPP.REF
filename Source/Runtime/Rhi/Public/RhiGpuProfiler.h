@@ -55,6 +55,14 @@ namespace libe
         return static_cast<std::size_t>(pass);
     }
 
+    enum class RaySurfaceRebuild
+    {
+        NotRequired,
+        Initial,
+        Capacity,
+        Fragmentation,
+    };
+
     struct RhiGpuTimings
     {
         bool IsSupported = true; // Per-pass counters; a backend may still provide Total without them.
@@ -64,6 +72,9 @@ namespace libe
         // Render-thread intervals. Ray surface preparation and uploads are included in Encode.
         std::array<std::optional<double>, kCpuPassCount> CpuMilliseconds;
         uint64_t RaySurfaceUploadBytes = 0;
+        uint64_t RaySurfaceStaticUploadBytes = 0;
+        uint32_t RaySurfaceCapacityRows = 0;
+        RaySurfaceRebuild SurfaceRebuild = RaySurfaceRebuild::NotRequired;
         uint32_t RayInstanceCount = 0; // D3D12 TLAS entries, including cached frames.
         // Static triangle streams consumed by newly built BLAS, excluding skinning.
         uint64_t StaticMeshBlasInputBytes = 0;

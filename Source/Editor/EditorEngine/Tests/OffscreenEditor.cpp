@@ -31,6 +31,7 @@
 #include "PlatformProcess.h"
 #include "ProjectedDecalComponent.h"
 #include "RhiDevice.h"
+#include "RhiFrame.h"
 #include "RhiOffscreenTarget.h"
 #include "RhiTexture.h"
 #include "SceneFile.h"
@@ -4503,7 +4504,18 @@ namespace
 
             decal->SetReceiver(refractedBox);
             decal->SetEnabled(true);
+            const auto& profiler = renderer.GetGpuProfiler();
+            profiler->SetEnabled(true);
             const auto marked = sample(1.0f, 1.0f);
+            const auto delta = profiler->Read();
+            profiler->SetEnabled(false);
+            Require(!PLATFORM_WINDOWS || (delta.RaySurfaceUploadBytes > 0 && delta.RaySurfaceStaticUploadBytes == 0 &&
+                delta.SurfaceRebuild == RaySurfaceRebuild::NotRequired), "Adding a decal reuploaded static streams.");
+            const auto markedFrame = capture(probe);
+            WindowRenderer cold;
+            cold.InitializeOffscreen();
+            Require(renderer.RenderOffscreen(markedFrame) == cold.RenderOffscreen(markedFrame),
+                "Incremental transmission with a decal differed from a fresh target.");
             Require(marked[0] < trough[0] && marked[2] > trough[2] + 100 && marked[0] > 120,
                 "RT transmission lost the offscreen receiver's straight-alpha decal.");
             Require(sample(3.0f, 0.0f) == direct,
@@ -4521,6 +4533,71 @@ namespace
             decal->SetEnabled(false);
             Require(sample(1.0f, 1.0f) == trough, "Disabling the decal did not restore transmission.");
         }
+    }
+
+    void VerifyRaySurfaceUpdates()
+    {
+        using Rows = std::vector<RhiRaySurfaceRow>;
+        const auto stream = [](size_t size, float tag)
+        {
+            return std::make_shared<const Rows>(size, RhiRaySurfaceRow{tag});
+        };
+        std::vector<RhiRayInstance> instances(2);
+        instances[0].VertexNormals = stream(1024, 1);
+        instances[0].VertexUvs = stream(512, 2);
+        instances[1].VertexNormals = stream(16, 3);
+        instances[1].VertexUvs = instances[0].VertexUvs;
+        RhiRaySurfaceLayout layout;
+        Rows gpu;
+        const auto update = [&](size_t changed, RaySurfaceRebuild reason = RaySurfaceRebuild::NotRequired)
+        {
+            auto table = BuildRaySurfaceUpdate(instances, layout);
+            Require(table.Rebuild == reason && table.Rows.size() == table.Uploads.front().Count + changed,
+                "Unexpected ray surface rebuild or static upload.");
+            gpu.resize(table.RowCount);
+            for (const auto range : table.Uploads)
+            {
+                Require(range.Source + range.Count <= table.Rows.size() && range.Destination + range.Count <= gpu.size(),
+                    "Ray surface upload exceeds allocation.");
+                std::copy_n(table.Rows.begin() + range.Source, range.Count, gpu.begin() + range.Destination);
+            }
+            for (size_t i = 0; i < instances.size(); ++i)
+            {
+                const auto matches = [&](size_t row, const Rows& rows)
+                {
+                    const auto first = static_cast<size_t>(gpu[i * 6 + row][3]);
+                    return first + rows.size() <= gpu.size() && std::equal(rows.begin(), rows.end(), gpu.begin() + first);
+                };
+                Require(matches(1, *instances[i].VertexNormals) && matches(5, *instances[i].VertexUvs),
+                    "Ray surface header addressed a stale stream.");
+            }
+            layout = std::move(table.Layout);
+        };
+
+        update(1552, RaySurfaceRebuild::Initial);
+        const auto capacity = layout.Capacity;
+        for (int pass = 0; pass < 64; ++pass)
+        {
+            std::weak_ptr<const Rows> retired = instances[1].VertexNormals;
+            instances[1].VertexNormals = stream(16, static_cast<float>(pass + 4));
+            update(16);
+            Require(retired.expired(), "A replaced stream remained referenced.");
+            instances.push_back(instances.front());
+            update(0);
+            std::swap(instances[0], instances[1]);
+            update(0);
+            instances[0].ProjectedDecals.resize(2);
+            instances[0].OverlayLayers.resize(1);
+            update(0);
+            instances.erase(instances.begin() + 1);
+            std::swap(instances[0], instances[1]);
+            instances[1].ProjectedDecals.clear();
+            instances[1].OverlayLayers.clear();
+            update(0);
+            Require(layout.Capacity == capacity && layout.Blocks.size() == 3, "Ray surface residency grew during churn.");
+        }
+        instances[1].VertexNormals = stream(capacity, 100);
+        update(1536 + capacity, RaySurfaceRebuild::Capacity);
     }
 
     void VerifyTransparency()
@@ -4934,6 +5011,14 @@ namespace
             const auto visible = renderProbe(kSize * 2);
             blocker->SetActive(true);
             const auto hidden = renderProbe(kSize * 2);
+            if (method == TransparencyMethod::RayTraced)
+            {
+                WindowRenderer cold;
+                cold.InitializeOffscreen();
+                auto reference = CaptureRenderFrame(kSize * 2, kSize, *scene, views, {}, nullptr, settings);
+                reference.Light = frame.Light;
+                Require(hidden == cold.RenderOffscreen(reference), "Incremental reflection differed from a fresh target.");
+            }
             blocker->SetActive(false);
             for (const auto& view : views)
             {
@@ -5134,7 +5219,10 @@ namespace
             {
                 Require(initial.SampleNumber > 0 && moving.SampleNumber > initial.SampleNumber &&
                     paused.SampleNumber > moving.SampleNumber &&
-                    initial.RaySurfaceUploadBytes > moving.RaySurfaceUploadBytes &&
+                    // The previous frame already used mappedQuad. Adding a second
+                    // instance and changing both poses must each write only headers.
+                    initial.RaySurfaceStaticUploadBytes == 0 && moving.RaySurfaceStaticUploadBytes == 0 &&
+                    initial.RaySurfaceUploadBytes == moving.RaySurfaceUploadBytes &&
                     moving.RaySurfaceUploadBytes > 0 && paused.RaySurfaceUploadBytes == 0,
                     "Ray surface uploads must omit resident UVs and skip unchanged geometry.");
                 for (const auto pass : {RhiGpuPass::Deformation, RhiGpuPass::BottomLevel,
@@ -5947,6 +6035,7 @@ namespace
             VerifyShadows(engine, *scene, *camera, *box, *light);
             VerifyLighting(engine, *light);
             VerifyReflections(engine, *scene, *camera, *box, *light);
+            VerifyRaySurfaceUpdates();
             VerifyTransparency();
 
             // Exercise both view rendering and picking with no authored vertex channels beyond position.

@@ -466,15 +466,20 @@ float3 Offset(float2 uv, MaterialParameters material)
   displaced geometry. A pose or property change reruns the compute pass and
   updates the BLAS in place when the backend supports the existing geometry
   update path. Entries that change mesh or shader build new geometry.
-- D3D12 retains the previous target's ray surface buffer after its submission
-  fence. Headers and overlay records form a mutable prefix, followed by shared
-  immutable normal and UV arrays and a GPU-generated normal tail. Identical
-  instances skip ray scene work. Changed poses, transforms or shading can refresh
-  the prefix and GPU normals in place. The TLAS still rebuilds for a changed
-  scene. A different ordered geometry list, immutable array identity, skin vertex
-  count or overlay count forces a full upload in that frame. The geometry
-  identity check also protects the sharing pattern of GPU normal destinations.
-  Other backends continue to request the full table.
+- Each D3D12 target owns a ray surface buffer and a layout published after
+  its submission fence. Headers, overlays and decals occupy a contiguous prefix.
+  The target retains one range per immutable normal or UV array and one per
+  GPU normal stream, keyed by geometry. Reordering instances preserves offsets.
+  New streams reuse gaps left by retired streams. Prefix growth beyond reserved
+  space can displace overlapping streams. A moved GPU stream requires a full
+  device copy before revision-based partial updates can resume. Identical
+  scenes skip scene work. Changed scenes still rebuild the TLAS.
+- New allocations reserve 25% extra rows (at least 256 when space permits),
+  including prefix slack, within the 24-bit row limit. A fresh target, an empty
+  ray scene followed by new instances, capacity growth or fragmented free
+  space can require a full upload. An empty scene drops the cache. Other
+  backends keep the dense table. Any future overlapping submissions must
+  retain each layout with its buffer until its last reader finishes.
 - Camera transparency keeps all world translucent layers together. When ray
   tracing or the compute stage is unavailable, a deformation pipeline cannot
   be created, or a translucent transform is singular, the entire world
@@ -832,7 +837,11 @@ reference without publishing unsubmitted work.
   starts at target preparation and ends at command-list close. It includes
   ray table construction and upload (allocation, mapped writes and GPU copy
   recording). `RaySurfaceUploadBytes` counts CPU-written table bytes, excluding
-  GPU-generated normals and the separate material property buffer. Submit
+  GPU-generated normals and the separate material property buffer.
+  `RaySurfaceStaticUploadBytes` is the immutable subset. On each table update,
+  `RaySurfaceCapacityRows` reports allocated float4 rows and `SurfaceRebuild`
+  reports NotRequired, Initial, Capacity or Fragmentation. Count full rebuilds by
+  reason. Frames that skip table work report zero bytes and zero capacity. Submit
   measures ExecuteCommandLists. Present covers the window call only. Fence
   wait includes signal and device status checks, plus diagnostics in Debug.
   CPU image unpacking after the fence is outside these intervals. Other

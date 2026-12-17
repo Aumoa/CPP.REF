@@ -5,19 +5,15 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <numeric>
 #include <stdexcept>
 #include <unordered_map>
 
 namespace libe
 {
-    RhiRaySurfaceTable BuildRaySurfaceTable(std::span<const RhiRayInstance> instances)
-    {
-        return BuildRaySurfaceUpdate(instances, {});
-    }
-
-    RhiRaySurfaceTable BuildRaySurfaceUpdate(std::span<const RhiRayInstance> instances,
-        std::span<const RhiRayInstance> resident)
+    static RhiRaySurfaceTable BuildSurfaceRows(std::span<const RhiRayInstance> instances,
+        const RhiRaySurfaceLayout* resident)
     {
         // HLSL uses exactly representable numeric offsets in the fourth matrix component.
         constexpr uint32_t kMaxRows = 1u << 24;
@@ -58,40 +54,164 @@ namespace libe
         }
         prefixRows += decalCount * kRowsPerDecal;
 
-        const bool reuse = !resident.empty() && std::ranges::equal(instances, resident,
-            [](const RhiRayInstance& a, const RhiRayInstance& b)
-            {
-                return a.Geometry == b.Geometry && a.SkinVertexCount == b.SkinVertexCount &&
-                    a.VertexNormals == b.VertexNormals && a.VertexUvs == b.VertexUvs &&
-                    a.OverlayLayers.size() == b.OverlayLayers.size();
-            }) && decalCount == countDecals(resident);
-        RhiRaySurfaceTable table
+        using Block = RhiRaySurfaceLayout::Block;
+        RhiRaySurfaceTable table{};
+        auto& layout = table.Layout;
+        std::unordered_map<const void*, size_t> indices;
+        std::vector<const std::vector<RhiRaySurfaceRow>*> arrays;
+        auto required = static_cast<uint32_t>(prefixRows);
+        const auto add = [&](const std::shared_ptr<const void>& source, size_t count, uint64_t revision)
         {
-            .Rows = std::vector<RhiRaySurfaceRow>(prefixRows),
-            .SkinNormals = {},
-            .RowCount = static_cast<uint32_t>(prefixRows),
-            .ReusesStaticRows = reuse,
+            if (!indices.try_emplace(source.get(), layout.Blocks.size()).second)
+            {
+                return false;
+            }
+            if (count > kMaxRows - required)
+            {
+                throw std::length_error("Ray surface table exceeds its addressable size.");
+            }
+            required += static_cast<uint32_t>(count);
+            layout.Blocks.push_back(Block{source, 0, static_cast<uint32_t>(count), revision});
+            return true;
         };
-        std::unordered_map<const std::vector<RhiRaySurfaceRow>*, uint32_t> staticOffsets;
-        const auto addRows = [&](const std::shared_ptr<const std::vector<RhiRaySurfaceRow>>& rows)
+
+        // Keep CPU arrays first for backends that upload a single dense table.
+        for (const auto& instance : instances)
         {
-            if (!rows)
+            for (const auto* stream : {&instance.VertexNormals, &instance.VertexUvs})
             {
-                return;
+                const auto& rows = *stream;
+                if (rows && add(rows, rows->size(), 0))
+                {
+                    arrays.push_back(rows.get());
+                }
+            }
+        }
+        for (const auto& instance : instances)
+        {
+            if (!instance.VertexNormals)
+            {
+                add(instance.Geometry, instance.SkinVertexCount, instance.SkinRevision);
+            }
+        }
+
+        std::vector<const Block*> retained(layout.Blocks.size());
+        const auto prefix = static_cast<uint32_t>(prefixRows);
+        const auto place = [&]() -> RaySurfaceRebuild
+        {
+            if (!resident || !resident->Capacity)
+            {
+                return RaySurfaceRebuild::Initial;
+            }
+            if (required > resident->Capacity)
+            {
+                return RaySurfaceRebuild::Capacity;
             }
 
-            if (staticOffsets.try_emplace(rows.get(), table.RowCount).second)
+            // Previous blocks are sorted by address. Coalesce retired ranges, including
+            // any blocks displaced by prefix growth, and best-fit only new streams.
+            layout.Capacity = resident->Capacity;
+            layout.PrefixCapacity = std::max(prefix, resident->PrefixCapacity);
+            std::multimap<uint32_t, uint32_t> holes;
+            auto cursor = layout.PrefixCapacity;
+            for (const auto& old : resident->Blocks)
             {
-                if (rows->size() > kMaxRows - table.RowCount)
+                const auto found = indices.find(old.Source.get());
+                if (found == indices.end() || old.First < cursor)
                 {
-                    throw std::length_error("Ray surface table exceeds its addressable size.");
+                    continue;
                 }
-                table.RowCount += static_cast<uint32_t>(rows->size());
-                if (!reuse)
+                auto& block = layout.Blocks[found->second];
+                if (block.Count != old.Count)
                 {
-                    table.Rows.insert(table.Rows.end(), rows->begin(), rows->end());
+                    continue;
                 }
+                if (cursor < old.First)
+                {
+                    holes.emplace(old.First - cursor, cursor);
+                }
+                block.First = old.First;
+                retained[found->second] = &old;
+                cursor = old.First + old.Count;
             }
+            if (cursor < layout.Capacity)
+            {
+                holes.emplace(layout.Capacity - cursor, cursor);
+            }
+            for (auto& block : layout.Blocks)
+            {
+                if (block.First)
+                {
+                    continue;
+                }
+                const auto hole = holes.lower_bound(block.Count);
+                if (hole == holes.end())
+                {
+                    return RaySurfaceRebuild::Fragmentation;
+                }
+                block.First = hole->second;
+                if (hole->first > block.Count)
+                {
+                    holes.emplace(hole->first - block.Count, block.First + block.Count);
+                }
+                holes.erase(hole);
+            }
+            return RaySurfaceRebuild::NotRequired;
+        };
+
+        table.Rebuild = place();
+        const bool rebuild = table.Rebuild != RaySurfaceRebuild::NotRequired;
+        if (rebuild)
+        {
+            // Bound padding at the exact float offset limit. Dense clients need no slack.
+            const auto spare = resident ? std::min(kMaxRows - required, std::max(256u, required / 4)) : 0u;
+            layout.PrefixCapacity = prefix + std::min(spare / 2, std::max(64u, prefix / 2));
+            layout.Capacity = std::max(required + spare, resident ? resident->Capacity : 0u);
+        }
+
+        table.RowCount = layout.Capacity;
+        table.Rows.reserve(rebuild ? required : prefix);
+        table.Rows.resize(prefix);
+        table.Uploads.push_back({0, 0, prefix});
+        auto next = layout.PrefixCapacity;
+        for (size_t i = 0; i < layout.Blocks.size(); ++i)
+        {
+            auto& block = layout.Blocks[i];
+            const bool dirty = rebuild || !retained[i];
+            if (rebuild)
+            {
+                block.First = next;
+                next += block.Count;
+            }
+            if (i >= arrays.size())
+            {
+                table.SkinNormals.push_back(RhiRayNormalCopy
+                {
+                    .Geometry = static_cast<const RhiPipeline*>(block.Source.get()),
+                    .VertexCount = block.Count,
+                    .DestinationRow = block.First,
+                    .ResidentRevision = dirty ? 0 : retained[i]->Revision,
+                    .Revision = block.Revision,
+                });
+            }
+            else if (dirty && block.Count)
+            {
+                auto& previous = table.Uploads.back();
+                if (previous.Destination + previous.Count == block.First && previous.Destination != 0)
+                {
+                    previous.Count += block.Count;
+                }
+                else
+                {
+                    table.Uploads.push_back({static_cast<uint32_t>(table.Rows.size()), block.First, block.Count});
+                }
+                table.Rows.insert(table.Rows.end(), arrays[i]->begin(), arrays[i]->end());
+            }
+        }
+
+        const auto offset = [&](const auto& source)
+        {
+            return static_cast<float>(layout.Blocks[indices.at(source.get())].First);
         };
         const auto textureRow = [](const std::array<uint32_t, 3>& texture, float extra)
         {
@@ -105,11 +225,8 @@ namespace libe
         for (std::size_t index = 0; index < instances.size(); ++index)
         {
             const auto& instance = instances[index];
-            addRows(instance.VertexNormals);
-            addRows(instance.VertexUvs);
-
             const auto first = index * kRowsPerInstance;
-            const float uvOffset = instance.VertexUvs ? static_cast<float>(staticOffsets.at(instance.VertexUvs.get())) : 0.0f;
+            const float uvOffset = instance.VertexUvs ? offset(instance.VertexUvs) : 0.0f;
             const auto& layers = instance.OverlayLayers;
             table.Rows[first] = instance.SurfaceInfo;
             if (!instance.ProjectedDecals.empty())
@@ -145,38 +262,10 @@ namespace libe
             }
         }
 
-        std::unordered_map<const RhiPipeline*, uint32_t> skinOffsets;
         for (std::size_t index = 0; index < instances.size(); ++index)
         {
             const auto& instance = instances[index];
-            uint32_t normalOffset;
-            if (instance.VertexNormals)
-            {
-                normalOffset = staticOffsets.at(instance.VertexNormals.get());
-            }
-            else
-            {
-                const auto* geometry = instance.Geometry.get();
-                const auto [offset, inserted] = skinOffsets.try_emplace(geometry, table.RowCount);
-                normalOffset = offset->second;
-                if (inserted)
-                {
-                    if (instance.SkinVertexCount > kMaxRows - table.RowCount)
-                    {
-                        throw std::length_error("Ray surface table exceeds its addressable size.");
-                    }
-                    table.SkinNormals.push_back(RhiRayNormalCopy
-                    {
-                        .Geometry = geometry,
-                        .VertexCount = instance.SkinVertexCount,
-                        .DestinationRow = table.RowCount,
-                        .ResidentRevision = reuse ? resident[index].SkinRevision : 0,
-                        .Revision = instance.SkinRevision,
-                    });
-                    table.RowCount += instance.SkinVertexCount;
-                }
-            }
-
+            const auto normalOffset = instance.VertexNormals ? offset(instance.VertexNormals) : offset(instance.Geometry);
             const auto first = index * kRowsPerInstance;
             for (std::size_t axis = 0; axis < 3; ++axis)
             {
@@ -186,7 +275,22 @@ namespace libe
             table.Rows[first + 4][0] = std::bit_cast<float>(instance.MaterialRow);
             table.Rows[first + 4][1] = static_cast<float>(instance.Mask);
         }
+        if (resident)
+        {
+            std::ranges::sort(layout.Blocks, {}, &Block::First);
+        }
         return table;
+    }
+
+    RhiRaySurfaceTable BuildRaySurfaceTable(std::span<const RhiRayInstance> instances)
+    {
+        return BuildSurfaceRows(instances, nullptr);
+    }
+
+    RhiRaySurfaceTable BuildRaySurfaceUpdate(std::span<const RhiRayInstance> instances,
+        const RhiRaySurfaceLayout& resident)
+    {
+        return BuildSurfaceRows(instances, &resident);
     }
 
     void RhiFrame::BeginFrame(uint32_t width, uint32_t height, const std::array<float, 4>& clearColor)
