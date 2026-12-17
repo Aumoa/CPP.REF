@@ -1,6 +1,7 @@
 #include "RhiPipelineState.h"
 #include "BuildConfig.h"
 #include "RhiFrame.h"
+#include "RhiPreparationTimer.h"
 #include "RhiTextureState.h"
 #include <algorithm>
 #include <cstring>
@@ -216,10 +217,33 @@ namespace libe
     }
 
     RhiPipeline::RhiPipeline() noexcept = default;
-    RhiPipeline::~RhiPipeline() noexcept = default;
+    RhiPipeline::~RhiPipeline() noexcept
+    {
+        if (auto* stats = detail::PreparationCapture::Current(); stats && m_state)
+        {
+            const detail::PreparationTimer release(&RhiRenderPreparation::PipelineReleaseMs);
+            ++stats->PipelinesReleased;
+            // A surface pipeline can share a vertex buffer with its geometry source.
+            if (m_state->VertexBuffer)
+            {
+                const detail::PreparationTimer buffers(&RhiRenderPreparation::BufferReleaseMs);
+                stats->BufferReferencesReleased += 1u + (m_state->SkinVertices ? 1u : 0u) +
+                    (m_state->SkinSourceUpload ? 1u : 0u);
+                m_state->SkinSourceUpload.Reset();
+                m_state->SkinVertices.Reset();
+                m_state->VertexBuffer.Reset();
+            }
+            m_state.reset();
+        }
+    }
 
     void RhiPipeline::Initialize(RhiDevice& device, const RhiPipelineDesc& desc)
     {
+        const detail::PreparationTimer creation(&RhiRenderPreparation::PipelineCreateMs);
+        if (auto* stats = detail::PreparationCapture::Current())
+        {
+            ++stats->PipelinesCreated;
+        }
         ValidateDescription(device, desc);
 
         if (desc.VertexShader.size_bytes() % sizeof(uint32_t) != 0 ||
@@ -463,7 +487,10 @@ namespace libe
             },
         };
         ComPtr<ID3D12PipelineState> pipeline;
-        Check(native->CreateGraphicsPipelineState(&pipelineDesc, IID_PPV_ARGS(&pipeline)), "Create graphics pipeline");
+        {
+            const detail::PreparationTimer pso(&RhiRenderPreparation::GraphicsPsoMs);
+            Check(native->CreateGraphicsPipelineState(&pipelineDesc, IID_PPV_ARGS(&pipeline)), "Create graphics pipeline");
+        }
 
         auto result = std::make_unique<State>();
         result->Device = device.m_state;
@@ -544,6 +571,12 @@ namespace libe
                 .Flags = compute ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE,
             };
 
+            const detail::PreparationTimer allocation(&RhiRenderPreparation::BufferCreateMs);
+            if (auto* stats = detail::PreparationCapture::Current())
+            {
+                ++stats->BuffersCreated;
+                stats->BufferBytes += bufferDesc.Width;
+            }
             Check(native->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &bufferDesc,
                 dynamic ? d3d12::kSkinnedVertexReadState : D3D12_RESOURCE_STATE_GENERIC_READ,
                 nullptr, IID_PPV_ARGS(&buffer)), "Create vertex buffer");
@@ -595,6 +628,12 @@ namespace libe
                 .Flags = flags,
             };
             ComPtr<ID3D12Resource> buffer;
+            const detail::PreparationTimer allocation(&RhiRenderPreparation::BufferCreateMs);
+            if (auto* stats = detail::PreparationCapture::Current())
+            {
+                ++stats->BuffersCreated;
+                stats->BufferBytes += bytes;
+            }
             Check(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state,
                 nullptr, IID_PPV_ARGS(&buffer)), "Create skinning buffer");
             return buffer;
@@ -682,6 +721,7 @@ namespace libe
                 .BytecodeLength = shader.size_bytes(),
             },
         };
+        const detail::PreparationTimer pso(&RhiRenderPreparation::ComputePsoMs);
         Check(device->CreateComputePipelineState(&pipeline, IID_PPV_ARGS(&DeformationPipeline)), "Create deformation pipeline");
     }
 }

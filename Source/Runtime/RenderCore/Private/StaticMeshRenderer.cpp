@@ -4,6 +4,7 @@
 #include "ToonOutline.h"
 #endif
 #include "RhiFrame.h"
+#include "RhiPreparationTimer.h"
 #include "RhiDevice.h"
 #include "LightingEffectPass.h"
 #include "PlatformDefines.h"
@@ -139,6 +140,7 @@ namespace libe
             {
                 return;
             }
+            const detail::PreparationTimer updates(&RhiRenderPreparation::VertexUpdateMs);
             // A deliberately replayed older packet must restore even pages that
             // were modified only after the captured revision.
             const auto base = uploaded < snapshot.Revision ? uploaded : 0;
@@ -480,10 +482,15 @@ namespace libe
 
     void StaticMeshRenderer::RemoveExpiredMeshes()
     {
-        std::erase_if(m_meshes, [](const auto& entry)
+        const detail::PreparationTimer cleanup(&RhiRenderPreparation::CacheCleanupMs);
+        const auto removed = std::erase_if(m_meshes, [](const auto& entry)
         {
             return entry.second.Source.expired();
         });
+        if (auto* stats = detail::PreparationCapture::Current())
+        {
+            stats->MeshEvictions += static_cast<uint32_t>(removed);
+        }
         for (auto& entry : m_meshes)
         {
             std::erase_if(entry.second.Surfaces, [](const auto& surface)
@@ -511,8 +518,13 @@ namespace libe
                 std::shared_ptr<const void>(instance.Mesh));
         const auto* identity = source.get();
         const auto found = m_meshes.find(identity);
+        auto* stats = detail::PreparationCapture::Current();
         if (found != m_meshes.end())
         {
+            if (stats)
+            {
+                ++stats->MeshHits;
+            }
             if (instance.Dynamic)
             {
                 found->second.Minimum = instance.Dynamic->Minimum;
@@ -521,6 +533,12 @@ namespace libe
             return found->second;
         }
 
+        const detail::PreparationTimer miss(&RhiRenderPreparation::MeshMissMs);
+        if (stats)
+        {
+            ++stats->MeshMisses;
+        }
+        detail::PreparationTimer expansion(&RhiRenderPreparation::VertexExpansionMs);
         const auto& positions = instance.Mesh->Positions;
         const auto& indices = instance.Mesh->Indices;
         const auto& normals = instance.Mesh->Normals;
@@ -558,6 +576,7 @@ namespace libe
         {
             const auto vertices = MakeSkinVertices(*instance.DeformationSource->Skin, indices);
 
+            expansion.Stop();
             static_assert(sizeof(Matrix4x4f) == 64);
             auto pipeline = std::make_shared<RhiPipeline>();
             pipeline->Initialize(device, RhiPipelineDesc
@@ -604,6 +623,7 @@ namespace libe
                 }
             }
 #endif
+            expansion.Stop();
             pipeline->Initialize(device, RhiPipelineDesc
             {
                 .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshVertex)),
@@ -692,6 +712,7 @@ namespace libe
             }
         }
 
+        expansion.Stop();
         auto pipeline = std::make_shared<RhiPipeline>();
         pipeline->Initialize(device, RhiPipelineDesc
         {
@@ -867,6 +888,7 @@ namespace libe
             return;
         }
 
+        const detail::PreparationTimer atlas(&RhiRenderPreparation::RayColorAtlasMs);
         // Pack source texels in a linear stream. The shader clamps within each source image,
         // so adjoining images need neither padding nor resampling.
         const auto dimension = std::bit_floor(device.GetInfo().MaxTextureDimension);
@@ -895,6 +917,10 @@ namespace libe
             const auto width = std::bit_ceil(static_cast<uint32_t>(std::min<std::size_t>(dimension, count)));
             const auto height = static_cast<uint32_t>((count + width - 1u) / width);
             std::vector<std::byte> pixels(std::size_t(width) * height * 4);
+            if (auto* stats = detail::PreparationCapture::Current())
+            {
+                stats->RayColorAtlasBytes += pixels.size();
+            }
             for (const auto& source : sources)
             {
                 if (const auto region = regions.find(source.get()); region != regions.end())
@@ -1046,6 +1072,7 @@ namespace libe
             return;
         }
 
+        const detail::PreparationTimer record(&RhiRenderPreparation::MeshRecordMs);
         PreparePipelines(device, settings);
         const bool hasSceneOverlays = std::ranges::any_of(instances, [](const auto& instance)
         {
@@ -1577,6 +1604,7 @@ namespace libe
                 .NormalToWorld = normalToWorld,
             });
         }
+        const detail::PreparationTimer commands(&RhiRenderPreparation::DrawCommandsMs);
         for (const auto& overlay : rayOverlays)
         {
             target.AddRayInstance(overlay.Ray);

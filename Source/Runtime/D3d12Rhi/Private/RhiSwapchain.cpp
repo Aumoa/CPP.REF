@@ -262,8 +262,19 @@ namespace libe
             while (Retired < FenceValue && Retired < completed)
             {
                 auto& slot = Slots[Retired % Slots.size()];
-                slot.GpuTimer.Publish();
+                auto& timer = slot.GpuTimer;
+                const auto releaseStart = timer.CpuNow();
                 slot.Release();
+                if (timer.IsRecording())
+                {
+                    timer.Sample().SlotReleaseMs = std::chrono::duration<double, std::milli>(
+                        D3d12GpuTimer::Clock::now() - releaseStart).count();
+                    // Synchronous offscreen frames publish once, after CPU pixel unpacking.
+                    if (!IsOffscreen())
+                    {
+                        timer.Publish();
+                    }
+                }
                 ++Retired;
             }
         }
@@ -1457,6 +1468,10 @@ namespace libe
         const auto waitEnd = D3d12GpuTimer::Clock::now();
         timer.Begin(Device->Device.Get(), Device->GraphicsQueue.Get(), scene.Profiler, FenceValue + 1, scene.Timeline);
         auto& sample = timer.Sample();
+        if (timer.IsRecording())
+        {
+            sample.Preparation = scene.Preparation;
+        }
         sample.CpuMilliseconds[CpuPassIndex(RhiCpuPass::FenceWait)] = 0.0;
         if (blocked)
         {
@@ -1810,7 +1825,17 @@ namespace libe
             mesh->RayGeometry = std::move(acceleration);
             mesh->RayGeometryDirty = false;
         }
-        RayCache = std::move(rayScene);
+        // Replacing the scene can drop the last references to evicted geometry.
+        if (RayCache != rayScene)
+        {
+            const auto replaceStart = timer.CpuNow();
+            RayCache = std::move(rayScene);
+            if (timer.IsRecording())
+            {
+                sample.RayCacheReplaceMs = std::chrono::duration<double, std::milli>(
+                    timer.CpuNow() - replaceStart).count();
+            }
+        }
 
         HRESULT result = S_OK;
         if (!offscreen)
@@ -1843,6 +1868,8 @@ namespace libe
 
     std::vector<uint8_t> D3d12FrameTarget::ReadPixels()
     {
+        auto& timer = Active->GpuTimer;
+        const auto start = timer.CpuNow();
         const auto rowSize = static_cast<size_t>(Width) * 4;
         std::vector<uint8_t> pixels(rowSize * Height);
         const D3D12_RANGE readRange
@@ -1852,6 +1879,7 @@ namespace libe
         };
         void* mapped = nullptr;
         Check(Readback->Map(0, &readRange, &mapped), "Map offscreen readback");
+        const auto copyStart = timer.CpuNow();
         const auto* source = static_cast<const uint8_t*>(mapped) + ReadbackLayout.Offset;
         for (uint32_t y = 0; y < Height; ++y)
         {
@@ -1859,12 +1887,23 @@ namespace libe
                 rowSize);
         }
 
+        const auto copyEnd = timer.CpuNow();
         const D3D12_RANGE writtenRange
         {
             .Begin = 0,
             .End = 0,
         };
         Readback->Unmap(0, &writtenRange);
+        if (timer.IsRecording())
+        {
+            timer.Sample().PixelReadback = RhiPixelReadback
+            {
+                .TotalMs = std::chrono::duration<double, std::milli>(timer.CpuNow() - start).count(),
+                .CopyMs = std::chrono::duration<double, std::milli>(copyEnd - copyStart).count(),
+                .Bytes = pixels.size(),
+            };
+            timer.Publish();
+        }
         return pixels;
     }
 

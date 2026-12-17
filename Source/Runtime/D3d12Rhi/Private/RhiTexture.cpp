@@ -1,4 +1,5 @@
 #include "RhiTextureState.h"
+#include "RhiPreparationTimer.h"
 #include "RhiDeviceState.h"
 #include <cstring>
 #include <format>
@@ -138,6 +139,12 @@ namespace libe
 
     void RhiTexture::State::Upload(const RhiTextureRegion& region, bool initial)
     {
+        const detail::PreparationTimer uploadTimer(&RhiRenderPreparation::TextureUploadMs);
+        if (auto* stats = detail::PreparationCapture::Current())
+        {
+            ++stats->TextureUploads;
+            stats->TextureUploadBytes += region.Pixels.size_bytes();
+        }
         auto* native = Device->Device.Get();
         auto textureDesc = Texture->GetDesc();
         textureDesc.Width = region.Width;
@@ -235,6 +242,7 @@ namespace libe
         };
         Device->GraphicsQueue->ExecuteCommandLists(1, lists);
         Check(Device->GraphicsQueue->Signal(fence.Get(), 1), "Signal texture upload fence");
+        const detail::PreparationTimer wait(&RhiRenderPreparation::UploadWaitMs);
         for (;;)
         {
             const auto completed = fence->GetCompletedValue();

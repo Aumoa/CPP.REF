@@ -3976,6 +3976,24 @@ namespace
         const auto paused = profiler->Read();
         if (PLATFORM_WINDOWS)
         {
+            Require(initial.Preparation && initial.Preparation->MeshMisses == 2 &&
+                initial.Preparation->BuffersCreated == 2 && initial.Preparation->BufferBytes > 0 &&
+                initial.Preparation->PipelineCreateMs && initial.Preparation->VertexExpansionMs &&
+                initial.Preparation->GraphicsPsoMs && initial.Preparation->ComputePsoMs.has_value() == compute,
+                "Missing initial mesh preparation.");
+            Require(seam.Preparation && seam.Preparation->VertexUpdateMs && !seam.Preparation->MeshMissMs &&
+                paused.Preparation && paused.Preparation->MeshHits >= 2 && !paused.Preparation->VertexUpdateMs &&
+                !paused.Preparation->BufferCreateMs && !paused.Preparation->MeshMisses &&
+                paused.Preparation->DrawCommandsMs && paused.Preparation->MeshRecordMs &&
+                paused.Preparation->RecordFrameMs &&
+                *paused.Preparation->RecordFrameMs >= *paused.Preparation->MeshRecordMs,
+                "Mesh preparation leaked across revisions.");
+            Require(!rays || (initial.RayCacheReplaceMs && !paused.RayCacheReplaceMs),
+                "Ray scene replacement should be absent on a cached frame.");
+            Require(paused.SampleNumber == seam.SampleNumber + 1 && paused.PixelReadback &&
+                paused.PixelReadback->Bytes == moved.size() && paused.PixelReadback->CopyMs >= 0.0 &&
+                paused.PixelReadback->TotalMs >= paused.PixelReadback->CopyMs && paused.SlotReleaseMs,
+                "Readback must accompany exactly one completed sample.");
             std::cout << "Dynamic mesh compute " << compute << ", edits " << seam.DynamicMeshComputeEdits
                 << ", bytes initial/outer/seam/idle " << initial.DynamicMeshUploadBytes << '/'
                 << outer.DynamicMeshUploadBytes << '/' << seam.DynamicMeshUploadBytes << '/' << paused.DynamicMeshUploadBytes

@@ -68,6 +68,11 @@ namespace libe
                 D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&m_readback)));
         }
 
+        bool IsRecording() const noexcept
+        {
+            return m_profiler != nullptr;
+        }
+
         RhiGpuTimings& Sample() noexcept
         {
             return m_timings;

@@ -871,6 +871,74 @@ References: [D3D12 timing](https://learn.microsoft.com/en-us/windows/win32/direc
 [Vulkan timestamp queries](https://docs.vulkan.org/spec/latest/chapters/queries.html#queries-timestamps),
 [Metal counter sampling](https://developer.apple.com/documentation/metal/sampling-gpu-data-into-counter-sample-buffers).
 
+#### Correlating CPU preparation with a D3D12 submission
+
+Use one profiler per target. In a synchronous capture the caller can join its own
+tick number to the newly published sample immediately after rendering.
+
+```cpp
+const auto profiler = renderer.GetGpuProfiler();
+profiler->SetEnabled(true); // Once at the start of the capture.
+const auto previous = profiler->Read().SampleNumber;
+auto pixels = renderer.RenderOffscreen(frame);
+const auto sample = profiler->Read();
+if (sample.SampleNumber != previous && sample.Preparation && sample.PixelReadback)
+{
+    const auto id = sample.FrameId;
+    const auto& prep = *sample.Preparation;
+    // Log the application tick with id, prep.RecordFrameMs, prep.MeshMisses,
+    // sample.PixelReadback->TotalMs and sample.CpuMilliseconds.
+}
+```
+
+`FrameId` is the target's submission number. Do not equate it with a simulation
+tick. A window publishes asynchronously and Read returns only the latest completed
+sample. A poll can miss submissions. Use the timeline markers for correlation.
+Preparation runs on the recording thread (the desktop render worker or the
+synchronous caller). Measurements are elapsed milliseconds, including scheduling
+and driver time. Missing optionals indicate unsupported or skipped work. A
+measured zero is valid. Counts and byte totals are per recording, including all
+views. Vulkan and Metal leave these additional fields empty.
+
+- `Preparation.RecordFrameMs` covers WindowRenderer recording. It contains
+  `CacheCleanupMs` (expired mesh, surface and texture entries), `MeshRecordMs`
+  (StaticMeshRenderer recording), and other work including postprocessing and Slate.
+  Hits and misses count geometry lookups, possibly multiple per instance.
+  Evictions count expired geometry entries.
+- `MeshMissMs` includes bounds, UVs and triangle or corner expansion
+  (`VertexExpansionMs`), base pipeline creation and insertion. `VertexUpdateMs`
+  covers changed page selection and packing of full or partial dynamic updates.
+  `DrawCommandsMs` covers command recording after instance preparation, including
+  view culling, lighting, decals and transparency. These scopes can nest.
+- `PipelineCreateMs` accumulates RhiPipeline initialization across the whole
+  recording. It includes graphics and deformation compute PSO calls and geometry
+  buffer creation. `BuffersCreated` and `BufferBytes` count vertex and skinning
+  resources at their requested widths, including associated normal/link storage.
+  `PipelineReleaseMs` covers pipeline state destruction during recording, including
+  BufferReleaseMs for geometry buffer references. BufferReferencesReleased
+  counts references, so shared resources can outlive a release. RayColorAtlasMs
+  covers rebuilding the ray base color atlas, including any texture upload.
+  RayColorAtlasBytes counts packed output including padding.
+  `TextureUploadMs` includes the synchronous upload fence poll (`UploadWaitMs`).
+  Texture bytes count source pixels. Driver-internal waits are charged to their
+  enclosing calls. These counters exclude allocations during backend encoding.
+- RayCacheReplaceMs covers replacing the ray scene after ExecuteCommandLists,
+  which can release old geometry still referenced after cache cleanup.
+  `SlotReleaseMs` measures dropping the submission's retained references after
+  its fence. For windows that work runs during a later retirement pass and can
+  overlap another sample's CPU intervals. `PixelReadback` applies only to
+  offscreen targets. Its TotalMs includes output allocation, mapping, CopyMs
+  (row copies) and unmapping. Bytes counts tightly packed RGBA8. The GPU copy
+  and CPU fence wait precede this interval.
+
+For synchronous offscreen captures subtract RecordFrameMs, Encode, Submit,
+FenceWait, RayCacheReplaceMs (when present), SlotReleaseMs and pixel TotalMs once each from wall time. Remaining
+time includes frame setup and clearing, clock calibration, query publication and
+unscoped submission bookkeeping. Do not subtract nested intervals or GPU time.
+Disabled captures retain fixed-size storage, flag and thread-local pointer checks.
+The preparation and pixel timers take no clock readings or heap allocations when
+disabled. No extra GPU synchronization is required.
+
 ### Shadow quality
 
 The upscaled pass traces 16 rays per shaded sample at half width and half height.

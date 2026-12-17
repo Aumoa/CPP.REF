@@ -449,11 +449,13 @@ namespace libe
         m_framePasses.PostProcess.assign(passes.begin(), passes.end());
     }
 
-    void RhiFrame::SetGpuProfiler(const std::shared_ptr<RhiGpuProfiler>& profiler, RhiFrameTimeline timeline)
+    void RhiFrame::SetGpuProfiler(const std::shared_ptr<RhiGpuProfiler>& profiler, RhiFrameTimeline timeline,
+        const std::optional<RhiRenderPreparation>& preparation)
     {
         check(m_recording);
         m_framePasses.Profiler = profiler;
         m_framePasses.Timeline = timeline;
+        m_framePasses.Preparation = preparation;
     }
 
     void RhiFrame::EndRecording()
@@ -591,6 +593,7 @@ namespace libe
         m_framePasses.Overlay.clear();
         m_framePasses.TexturePasses.clear();
         m_framePasses.Profiler.reset();
+        m_framePasses.Preparation.reset();
         for (auto& effect : m_framePasses.LightingEffects)
         {
             effect.clear();

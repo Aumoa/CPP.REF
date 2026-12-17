@@ -6,6 +6,7 @@
 #include "DirectionalLightComponent.h"
 #include "ProjectedDecalComponent.h"
 #include "RenderThread.h"
+#include "RhiPreparationTimer.h"
 #include "SkeletalMeshComponent.h"
 #include "StaticMeshComponent.h"
 #include <algorithm>
@@ -733,7 +734,13 @@ namespace libe
 
     void WindowRenderer::RecordFrame(RhiFrame& target, const RenderFrameData& frame)
     {
-        target.SetGpuProfiler(m_gpuProfiler, frame.Timeline);
+        std::optional<RhiRenderPreparation> preparation;
+        if (PLATFORM_WINDOWS && m_gpuProfiler->IsEnabled())
+        {
+            preparation.emplace();
+        }
+        const detail::PreparationCapture capture(preparation ? &*preparation : nullptr);
+        detail::PreparationTimer recording(&RhiRenderPreparation::RecordFrameMs);
         m_staticMeshRenderer.RemoveExpiredMeshes();
 
         if (!frame.Views.empty())
@@ -784,6 +791,8 @@ namespace libe
             m_postProcessRenderer.ResetExposure();
         }
         m_slateRenderer.Record(&target, frame.Width, frame.Height, frame.Draws);
+        recording.Stop();
+        target.SetGpuProfiler(m_gpuProfiler, frame.Timeline, preparation);
     }
 
 #endif

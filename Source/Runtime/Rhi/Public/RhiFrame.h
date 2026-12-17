@@ -246,6 +246,7 @@ namespace libe
         std::vector<RhiRaySurfaceRow> SurfaceMaterials;
         std::shared_ptr<RhiGpuProfiler> Profiler;
         RhiFrameTimeline Timeline = {};
+        std::optional<RhiRenderPreparation> Preparation;
 
         std::span<const RhiTexturePass> GetOpaqueScenePasses() const noexcept
         {
@@ -287,7 +288,8 @@ namespace libe
         void AddVertexUpdate(RhiVertexUpdate update);
         void AddSkinning(const RhiSkinningJob& job);
         uint32_t AddSurfaceMaterial(RhiRaySurfaceRow header, std::span<const RhiRaySurfaceRow> values);
-        void SetGpuProfiler(const std::shared_ptr<RhiGpuProfiler>& profiler, RhiFrameTimeline timeline = {});
+        void SetGpuProfiler(const std::shared_ptr<RhiGpuProfiler>& profiler, RhiFrameTimeline timeline = {},
+            const std::optional<RhiRenderPreparation>& preparation = {});
 
         // Requires an active frame; diagnosed when DO_CHECK is enabled.
         void Draw(const RhiDrawCommand& draw);

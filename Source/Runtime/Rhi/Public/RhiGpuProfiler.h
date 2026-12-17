@@ -97,6 +97,45 @@ namespace libe
         Readback,
     };
 
+    // Inclusive CPU intervals accumulated during one WindowRenderer recording.
+    struct RhiRenderPreparation
+    {
+        std::optional<double> RecordFrameMs;
+        std::optional<double> CacheCleanupMs;
+        std::optional<double> MeshRecordMs;
+        std::optional<double> MeshMissMs;
+        std::optional<double> VertexExpansionMs;
+        std::optional<double> VertexUpdateMs;
+        std::optional<double> DrawCommandsMs;
+        std::optional<double> PipelineCreateMs;
+        std::optional<double> GraphicsPsoMs;
+        std::optional<double> ComputePsoMs;
+        std::optional<double> BufferCreateMs;
+        std::optional<double> PipelineReleaseMs;
+        std::optional<double> BufferReleaseMs;
+        std::optional<double> RayColorAtlasMs;
+        std::optional<double> TextureUploadMs;
+        std::optional<double> UploadWaitMs;
+        uint32_t MeshHits = 0;
+        uint32_t MeshMisses = 0;
+        uint32_t MeshEvictions = 0;
+        uint32_t PipelinesCreated = 0;
+        uint32_t PipelinesReleased = 0;
+        uint32_t BuffersCreated = 0;
+        uint32_t BufferReferencesReleased = 0;
+        uint64_t BufferBytes = 0;
+        uint64_t RayColorAtlasBytes = 0;
+        uint32_t TextureUploads = 0;
+        uint64_t TextureUploadBytes = 0;
+    };
+
+    struct RhiPixelReadback
+    {
+        double TotalMs = 0;
+        double CopyMs = 0;
+        uint64_t Bytes = 0;
+    };
+
     struct RhiGpuTimings
     {
         bool IsSupported = true; // Per-pass counters; a backend may still provide Total without them.
@@ -123,6 +162,10 @@ namespace libe
         uint32_t QueueDepth = 0; // Unretired submissions including this frame at execute.
         RhiFenceWait WaitReason = RhiFenceWait::NotRequired;
         RhiFrameTimeline Timeline = {};
+        std::optional<RhiRenderPreparation> Preparation;
+        std::optional<RhiPixelReadback> PixelReadback;
+        std::optional<double> RayCacheReplaceMs;
+        std::optional<double> SlotReleaseMs;
     };
 
     // Native telemetry shared by the render worker and the editor owner thread.
