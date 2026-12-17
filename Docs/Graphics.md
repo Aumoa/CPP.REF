@@ -125,6 +125,32 @@ world-translucent mesh, the renderer sorts and draws world translucency per
 view in raster. World transparency can use its shared RT path when the submitted
 translucent meshes are visible in every view.
 
+### Per-component ray visibility
+
+For short-lived debris, call `mesh->SetVisibleInRayTracing(false)` on the
+`StaticMeshComponent` when creating the pool. In C# use
+`mesh.VisibleInRayTracing = false;`. Read it with `IsVisibleInRayTracing()`
+in C++. New components default to true. The runtime flag survives activation
+and mesh replacement (including dynamic sections). It is captured with the
+frame, so it never edits a shared asset or changes an earlier snapshot.
+Reapply it on scene creation or reload. Set true to restore normal eligibility.
+Camera filters and actor activity still apply.
+
+The shared RenderCore path omits the component from the ray scene, including
+its overlay hits and projected decals on it. It cannot block RT shadows or AO,
+or be hit by reflection or transmission rays. Raster surfaces can still receive
+lighting and appear in screen-space effects. This does not change shadow maps,
+SSAO or SSR on non-RT devices. When camera transparency uses rays, excluded
+translucent meshes draw as a raster layer after the ray composite with opaque
+depth testing. They do not interleave by depth with traced transparent layers.
+Keep ray visibility on when that ordering matters.
+
+D3D12 reports `RayInstanceCount` (including cached entries) and
+`RaySurfaceUploadBytes` in the enabled GPU profiler. Changing membership can
+rebuild the TLAS once. Recycling excluded effects with an otherwise unchanged
+ray scene should leave the count stable and upload zero ray surface bytes.
+Direct draws, material uploads and raster vertex processing still cost work.
+
 ### Projected decals
 
 `ProjectedDecalComponent` applies unlit color from a world-space projection

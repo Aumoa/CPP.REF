@@ -847,7 +847,7 @@ namespace libe
         std::vector<std::shared_ptr<const ColorTexture>> sources;
         for (const auto& instance : instances)
         {
-            if (!instance.IsCameraOnly && instance.Surface && HasInvertibleScale(instance) &&
+            if (instance.IsVisibleInRayTracing && !instance.IsCameraOnly && instance.Surface && HasInvertibleScale(instance) &&
                 instance.Surface->SamplesBaseColorTexture && instance.Surface->BaseColorTexture)
             {
                 sources.push_back(instance.Surface->BaseColorTexture);
@@ -855,7 +855,7 @@ namespace libe
         }
         for (const auto& decal : decals)
         {
-            if (decal.Material.Texture)
+            if (decal.ReceiverIndex < instances.size() && instances[decal.ReceiverIndex].IsVisibleInRayTracing && decal.Material.Texture)
             {
                 sources.push_back(decal.Material.Texture);
             }
@@ -1147,12 +1147,14 @@ namespace libe
             return pass && pass->RequiresRayScene();
         }) && std::ranges::any_of(instances, [](const auto& instance)
         {
-            return !instance.IsCameraOnly && !IsTranslucent(instance) && HasInvertibleScale(instance);
+            return instance.IsVisibleInRayTracing && !instance.IsCameraOnly && !IsTranslucent(instance) &&
+                HasInvertibleScale(instance);
         });
         const bool faceShadows = LIBE_WITH_TOON_RENDERING && useRayTracing && m_effects[0] && m_effects[0]->RequiresRayScene() &&
             std::ranges::any_of(instances, [](const auto& instance)
             {
-                return !instance.IsCameraOnly && instance.FaceShadowGroup != 0 && instance.Surface && instance.Surface->CastsFaceShadow &&
+                return instance.IsVisibleInRayTracing && !instance.IsCameraOnly && instance.FaceShadowGroup != 0 &&
+                    instance.Surface && instance.Surface->CastsFaceShadow &&
                     HasInvertibleScale(instance);
             });
 
@@ -1160,17 +1162,18 @@ namespace libe
         const bool opaqueRayReflections = useRayTracing && reflection && reflection->RequiresRayScene();
 
         const auto& deviceInfo = device.GetInfo();
-        const auto isWorldTranslucent = [](const StaticMeshInstance& instance)
+        const auto isRayTranslucent = [](const StaticMeshInstance& instance)
         {
-            return IsTranslucent(instance) && !IsSurfaceOverlay(instance) && !instance.Surface->IsOpaqueSceneOverlay &&
+            return instance.IsVisibleInRayTracing && IsTranslucent(instance) && !IsSurfaceOverlay(instance) &&
+                !instance.Surface->IsOpaqueSceneOverlay &&
                 HasDirectView(instance);
         };
         const auto isSecondaryRayTarget = [&](const StaticMeshInstance& instance)
         {
-            return isWorldTranslucent(instance) && !instance.IsCameraOnly &&
+            return isRayTranslucent(instance) && !instance.IsCameraOnly &&
                 (!instance.Surface->SamplesOpaqueScene || instance.Surface->HasSecondaryRayEntry);
         };
-        const bool hasTransparency = std::ranges::any_of(instances, isWorldTranslucent);
+        const bool hasTransparency = std::ranges::any_of(instances, isRayTranslucent);
         bool rayTransparency = false;
         const char* transparencyPath = nullptr;
         std::size_t offsetCount = 0;
@@ -1188,7 +1191,7 @@ namespace libe
             {
                 for (const auto& instance : instances)
                 {
-                    if (!isWorldTranslucent(instance))
+                    if (!isRayTranslucent(instance))
                     {
                         continue;
                     }
@@ -1240,7 +1243,10 @@ namespace libe
         }
 
         const bool rasterQueries = deviceInfo.SupportsRayQuery && deviceInfo.SupportsRaySurfaceConstants;
-        const bool rayTransmission = rayTransparency && samplesScene;
+        const bool rayTransmission = rayTransparency && samplesScene && std::ranges::any_of(instances, [&](const auto& instance)
+        {
+            return isRayTranslucent(instance) && instance.Surface->SamplesOpaqueScene;
+        });
         const bool usesRayColors = opaqueRayReflections || rayTransmission;
         if (usesRayColors)
         {
@@ -1254,7 +1260,7 @@ namespace libe
                 check(decal.ReceiverIndex < instances.size());
                 const auto& receiver = instances[decal.ReceiverIndex];
                 const auto& tint = decal.Material.Tint.Values;
-                if (receiver.DeformationSource || receiver.IsCameraOnly || IsTranslucent(receiver) ||
+                if (!receiver.IsVisibleInRayTracing || receiver.DeformationSource || receiver.IsCameraOnly || IsTranslucent(receiver) ||
                     tint[3] <= 0.0f || !std::ranges::all_of(tint, [](float channel)
                     {
                         return std::isfinite(channel);
@@ -1323,6 +1329,27 @@ namespace libe
             RhiRaySurfaceRow{kDefaultMeshColor[0], kDefaultMeshColor[1], kDefaultMeshColor[2], 1.0f},
         };
         const uint32_t defaultMaterial = target.AddSurfaceMaterial({0.5f}, defaultColor);
+        const auto addMaterial = [&](const StaticMeshSurface& surface)
+        {
+            return target.AddSurfaceMaterial({surface.Reflectance.Roughness, surface.Reflectance.Metallic}, surface.Values);
+        };
+        // RT records store material offsets. Append raster-only materials last so pooled
+        // effects cannot shift those offsets. Keep draw order and receiver indices intact.
+        m_rayMaterialRows.clear();
+        if ((useRayTracing || rayTransparency) && std::ranges::any_of(instances, [](const auto& instance)
+            {
+                return !instance.IsVisibleInRayTracing && instance.Surface;
+            }))
+        {
+            for (const auto& instance : instances)
+            {
+                if (instance.IsVisibleInRayTracing && instance.Surface)
+                {
+                    m_rayMaterialRows.push_back(addMaterial(*instance.Surface));
+                }
+            }
+        }
+        std::size_t rayMaterialIndex = 0;
         static const auto noPosePalette = std::make_shared<const Matrix4x4f>(Matrix4x4f::Identity());
         std::size_t offsetIndex = 0;
         for (std::size_t instanceIndex = 0; instanceIndex < instances.size(); ++instanceIndex)
@@ -1336,9 +1363,13 @@ namespace libe
             }
             const auto& pose = instance.Deformation;
             const auto* surface = instance.Surface ? &*instance.Surface : nullptr;
-            const uint32_t materialRow = surface ? target.AddSurfaceMaterial(
-                {surface->Reflectance.Roughness, surface->Reflectance.Metallic}, surface->Values) : defaultMaterial;
-            const auto* offset = rayTransparency && isWorldTranslucent(instance) && instance.Surface->VertexShader ?
+            uint32_t materialRow = defaultMaterial;
+            if (surface)
+            {
+                materialRow = instance.IsVisibleInRayTracing && !m_rayMaterialRows.empty() ?
+                    m_rayMaterialRows[rayMaterialIndex++] : addMaterial(*surface);
+            }
+            const auto* offset = rayTransparency && isRayTranslucent(instance) && instance.Surface->VertexShader ?
                 &m_offsetMeshes[offsetIndex++] : nullptr;
             if (offset)
             {
@@ -1372,9 +1403,9 @@ namespace libe
             const auto colorRegion = usesRayColors && colorTexture ? m_rayColorRegions.find(colorTexture) : m_rayColorRegions.end();
             const bool hasRayColor = colorRegion != m_rayColorRegions.end();
             const bool tracesOverlay = usesRayColors && (!colorTexture || hasRayColor);
-            const bool tracesInstance = isWorldTranslucent(instance) ? rayTransparency :
+            const bool tracesInstance = isRayTranslucent(instance) ? rayTransparency :
                 (!instance.IsCameraOnly && (overlay ? tracesOverlay : (!translucent && (useRayTracing || rayTransmission))));
-            if (tracesInstance && HasInvertibleScale(instance))
+            if (instance.IsVisibleInRayTracing && tracesInstance && HasInvertibleScale(instance))
             {
                 const bool castsFaceShadow = faceShadows && !translucent && surface && surface->CastsFaceShadow &&
                     instance.FaceShadowGroup != 0;
@@ -1473,13 +1504,14 @@ namespace libe
 
             if (translucent)
             {
-                if ((overlay || opaqueSceneOverlay || !rayTransparency) && HasDirectView(instance))
+                if ((overlay || opaqueSceneOverlay || !rayTransparency || !instance.IsVisibleInRayTracing) && HasDirectView(instance))
                 {
                     const auto minimum = pose ? pose->Minimum : mesh.Minimum;
                     const auto maximum = pose ? pose->Maximum : mesh.Maximum;
                     const auto center = ((minimum + maximum) * 0.5f).Values;
                     const auto world = localToWorld.TransformVector(Vector4f(center[0], center[1], center[2], 1.0f));
-                    const bool raySurface = traceReflections && surface->SamplesOpaqueScene && !opaqueSceneOverlay;
+                    const bool raySurface = traceReflections && rasterQueries && usesRayColors &&
+                        surface->SamplesOpaqueScene && !opaqueSceneOverlay;
                     auto& rasterDraws = opaqueSceneOverlay ? opaqueSceneOverlays : (overlay ? surfaceOverlays : translucentDraws);
                     rasterDraws.push_back(TranslucentDraw
                     {
@@ -1792,7 +1824,8 @@ namespace libe
                 });
             }
         }
-        else if (!translucentDraws.empty())
+        // Excluded translucent effects still need a direct draw after the RT composite.
+        if (!translucentDraws.empty())
         {
             RecordRasterTransparency(target, views, translucentDraws, viewConstants, reflectionsEnabled);
         }
@@ -1953,6 +1986,7 @@ namespace libe
         m_rayTransparency.reset();
         m_transparencyComposite.reset();
         m_offsetMeshes.clear();
+        m_rayMaterialRows.clear();
         m_settings.reset();
         m_translucentReflectionPath = nullptr;
         m_transparencyPath = nullptr;

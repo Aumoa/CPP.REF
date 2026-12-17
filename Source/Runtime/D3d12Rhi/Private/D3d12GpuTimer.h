@@ -97,6 +97,11 @@ namespace libe
             }
         }
 
+        void SetRayInstanceCount(uint32_t count)
+        {
+            m_timings.RayInstanceCount = count;
+        }
+
         void SetRaySurfaceUploadBytes(uint64_t bytes)
         {
             m_timings.RaySurfaceUploadBytes = bytes;

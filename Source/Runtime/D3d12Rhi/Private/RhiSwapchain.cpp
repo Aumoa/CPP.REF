@@ -1403,6 +1403,7 @@ namespace libe
         std::unordered_map<RhiPipeline::State*, ComPtr<ID3D12Resource>> pendingMeshes;
         GpuTimer.Start(Commands.Get(), RhiGpuPass::Total);
         RecordDeformations(scene, rayTemporary);
+        GpuTimer.SetRayInstanceCount(static_cast<uint32_t>(scene.RayInstances.size()));
         auto rayScene = RecordRayScene(scene.RayInstances, scene.VertexUpdates, pendingMeshes, rayTemporary);
 
         if (scene.UsesGBuffer)

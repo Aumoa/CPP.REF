@@ -64,6 +64,7 @@ namespace libe
         // Render-thread intervals. Ray surface preparation and uploads are included in Encode.
         std::array<std::optional<double>, kCpuPassCount> CpuMilliseconds;
         uint64_t RaySurfaceUploadBytes = 0;
+        uint32_t RayInstanceCount = 0; // D3D12 TLAS entries, including cached frames.
         // Static triangle streams consumed by newly built BLAS, excluding skinning.
         uint64_t StaticMeshBlasInputBytes = 0;
         uint32_t StaticMeshBlasBuilds = 0;

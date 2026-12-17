@@ -40,6 +40,19 @@ namespace libe
             m_viewFilter.Set(camera, visibility);
         }
 
+        // Runtime visibility for ray intersections, independent of direct views.
+        LIBEFUNCTION(Property)
+        bool IsVisibleInRayTracing() const noexcept
+        {
+            return m_isVisibleInRayTracing;
+        }
+
+        LIBEFUNCTION(Property)
+        void SetVisibleInRayTracing(bool visible) noexcept
+        {
+            m_isVisibleInRayTracing = visible;
+        }
+
         const MeshViewFilter& GetViewFilter() const noexcept
         {
             return m_viewFilter;
@@ -51,6 +64,7 @@ namespace libe
         uint32_t m_section = 0;
         SharedPtr<Material> m_material;
         MeshViewFilter m_viewFilter;
+        bool m_isVisibleInRayTracing = true;
     };
     LIBE_END_HOST_API
 }

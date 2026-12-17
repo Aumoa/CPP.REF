@@ -4109,6 +4109,49 @@ namespace
             return std::array{pixels[offset], pixels[offset + 1], pixels[offset + 2]};
         };
 
+        {
+            auto options = settings;
+            options.Shadows = ShadowMethod::RayTraced8;
+            options.AmbientOcclusion = AmbientOcclusionMethod::RayTraced8;
+            options.Reflections = ReflectionMethod::RayTraced;
+            const auto draw = [&]
+            {
+                return renderer.RenderOffscreen(CaptureRenderFrame(kSize * 2, kSize, *scene, views, {}, nullptr, options));
+            };
+            const auto& profiler = renderer.GetGpuProfiler();
+            profiler->SetEnabled(true);
+            const auto component = rock->GetComponent<StaticMeshComponent>();
+            const auto included = draw();
+            const auto initial = profiler->Read();
+            component->SetVisibleInRayTracing(false);
+            const auto direct = draw();
+            const auto excluded = profiler->Read();
+            rock->SetActive(false);
+            const auto hidden = draw();
+            rock->SetActive(true);
+            Require(pixel(hidden, 48) != pixel(direct, 48) && draw() == direct,
+                "Opaque ray exclusion changed direct visibility or decal occlusion.");
+            const auto reused = profiler->Read();
+            component->SetVisibleInRayTracing(true);
+            Require(draw() == included, "Restoring an opaque ray caster changed the frame.");
+            const auto restored = profiler->Read();
+            if (PLATFORM_WINDOWS && renderer.SupportsRayTracing())
+            {
+                Require(initial.RayInstanceCount == 2 && excluded.RayInstanceCount == 1 &&
+                    reused.RayInstanceCount == 1 && reused.RaySurfaceUploadBytes == 0 &&
+                    !reused.Milliseconds[GpuPassIndex(RhiGpuPass::TopLevel)] &&
+                    restored.RayInstanceCount == 2 && restored.RaySurfaceUploadBytes > 0,
+                    "Opaque ray visibility did not preserve the remaining TLAS and surface rows.");
+            }
+            else if (!renderer.SupportsRayTracing())
+            {
+                Require(included == direct, "Ray exclusion changed the non-RT fallback.");
+            }
+            std::cout << "Opaque RT visibility " << initial.RayInstanceCount << '/' << excluded.RayInstanceCount
+                << '/' << reused.RayInstanceCount << '/' << restored.RayInstanceCount << ", reuse/restore bytes "
+                << reused.RaySurfaceUploadBytes << '/' << restored.RaySurfaceUploadBytes << '\n';
+            profiler->SetEnabled(false);
+        }
         const auto textured = renderer.RenderOffscreen(capture());
         decal->SetEnabled(false);
         const auto baseline = renderer.RenderOffscreen(capture());
@@ -4555,6 +4598,52 @@ namespace
         };
 
         const auto ray = render();
+        {
+            // The first material disappears and returns ahead of a resident instance
+            // sharing its mesh. Neither its row nor its TLAS entry should change.
+            const auto pooled = red->GetComponent<StaticMeshComponent>();
+            const auto resident = green->GetComponent<StaticMeshComponent>();
+            const auto& profiler = renderer.GetGpuProfiler();
+            profiler->SetEnabled(true);
+            const auto snapshot = CaptureRenderFrame(kSize * 2, kSize, *scene, views, {}, nullptr, settings);
+            pooled->SetVisibleInRayTracing(false);
+            Require(resident->IsVisibleInRayTracing() && renderer.RenderOffscreen(snapshot) == ray,
+                "A component flag leaked into shared geometry or a captured frame.");
+            const auto both = profiler->Read();
+            const auto mixed = render();
+            const auto excluded = profiler->Read();
+            for (int cycle = 0; cycle < 3; ++cycle)
+            {
+                red->SetActive(false);
+                const auto hidden = render();
+                const auto idle = profiler->Read();
+                red->SetActive(true);
+                Require(render() == mixed && sample(hidden, 48, 38)[0] < sample(mixed, 48, 38)[0],
+                    "An excluded pooled effect disappeared or changed its direct color.");
+                const auto reused = profiler->Read();
+                if (PLATFORM_WINDOWS && renderer.SupportsRayTracing())
+                {
+                    Require(both.RayInstanceCount == 2 && excluded.RayInstanceCount == 1 &&
+                        idle.RayInstanceCount == 1 && reused.RayInstanceCount == 1 &&
+                        idle.RaySurfaceUploadBytes == 0 && reused.RaySurfaceUploadBytes == 0 &&
+                        !idle.Milliseconds[GpuPassIndex(RhiGpuPass::TopLevel)] &&
+                        !reused.Milliseconds[GpuPassIndex(RhiGpuPass::TopLevel)],
+                        "Recycling an excluded instance invalidated the ray scene.");
+                }
+            }
+            resident->SetVisibleInRayTracing(false);
+            const auto allExcluded = render();
+            resident->SetVisibleInRayTracing(true);
+            pooled->SetVisibleInRayTracing(true);
+            Require(render() == ray, "Restoring ray visibility failed.");
+            const auto restored = profiler->Read();
+            std::cout << "RT visibility instances " << both.RayInstanceCount << '/' << excluded.RayInstanceCount
+                << '/' << restored.RayInstanceCount << ", uploads " << excluded.RaySurfaceUploadBytes
+                << '/' << restored.RaySurfaceUploadBytes << ", red " << int(sample(mixed, 48, 38)[0]) << '\n';
+            settings.Transparency = TransparencyMethod::Rasterized;
+            Require(render() == allExcluded, "Excluded sheets must retain raster visibility.");
+            profiler->SetEnabled(false);
+        }
         settings.Transparency = TransparencyMethod::Rasterized;
         const auto raster = render();
         red->SetActive(false);

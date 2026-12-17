@@ -278,6 +278,7 @@ namespace libe
                     .WorldMatrix = worldMatrix,
                     .VisibleInViews = std::move(visibleInViews),
                     .IsCameraOnly = isCameraOnly,
+                    .IsVisibleInRayTracing = !staticMesh || staticMesh->IsVisibleInRayTracing(),
                     .Dynamic = std::move(dynamic),
                 });
             });

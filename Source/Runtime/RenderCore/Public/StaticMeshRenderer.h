@@ -76,6 +76,7 @@ namespace libe
         // Indexed by the frame's view list. An empty list means visible in every view.
         std::vector<uint8_t> VisibleInViews = {};
         bool IsCameraOnly = false;
+        bool IsVisibleInRayTracing = true;
         std::shared_ptr<const DynamicMeshSnapshot> Dynamic = nullptr;
     };
 
@@ -145,6 +146,7 @@ namespace libe
 
         std::unordered_map<const void*, MeshEntry> m_meshes;
         std::vector<OffsetMesh> m_offsetMeshes;
+        std::vector<uint32_t> m_rayMaterialRows;
         std::vector<RhiVertex> m_vertices;
         std::map<std::weak_ptr<const ColorTexture>, std::weak_ptr<RhiTexture>, std::owner_less<>> m_colorTextures;
         std::map<std::weak_ptr<const ColorTexture>, std::shared_ptr<RhiTexture>, std::owner_less<>> m_decalTextures;
