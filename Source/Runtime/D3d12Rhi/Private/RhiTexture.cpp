@@ -1,4 +1,5 @@
 #include "RhiTextureState.h"
+#include "RhiPreparationTimer.h"
 #include "RhiDeviceState.h"
 #include <cstring>
 #include <format>
@@ -138,6 +139,12 @@ namespace libe
 
     void RhiTexture::State::Upload(const RhiTextureRegion& region, bool initial)
     {
+        const detail::PreparationTimer uploadTimer(&RhiRenderPreparation::TextureUploadMs);
+        if (auto* stats = detail::PreparationCapture::Current())
+        {
+            ++stats->TextureUploads;
+            stats->TextureUploadBytes += region.Pixels.size_bytes();
+        }
         auto* native = Device->Device.Get();
         auto textureDesc = Texture->GetDesc();
         textureDesc.Width = region.Width;
@@ -235,18 +242,20 @@ namespace libe
         };
         Device->GraphicsQueue->ExecuteCommandLists(1, lists);
         Check(Device->GraphicsQueue->Signal(fence.Get(), 1), "Signal texture upload fence");
-        for (;;)
+        const detail::PreparationTimer wait(&RhiRenderPreparation::UploadWaitMs);
+        // A null event blocks until completion without rounding a small upload
+        // up to the OS sleep interval. Keep staging resources alive even if
+        // the kernel cannot allocate the wait registration.
+        if (fence->GetCompletedValue() < 1 && FAILED(fence->SetEventOnCompletion(1, nullptr)))
         {
-            const auto completed = fence->GetCompletedValue();
-            if (completed == UINT64_MAX)
+            while (fence->GetCompletedValue() < 1)
             {
-                throw std::runtime_error("Device lost during texture upload.");
+                Sleep(1);
             }
-            if (completed >= 1)
-            {
-                break;
-            }
-            Sleep(1);
+        }
+        if (fence->GetCompletedValue() == UINT64_MAX)
+        {
+            throw std::runtime_error("Device lost during texture upload.");
         }
     }
 

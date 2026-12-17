@@ -31,6 +31,7 @@
 #include "PlatformProcess.h"
 #include "ProjectedDecalComponent.h"
 #include "RhiDevice.h"
+#include "RhiFrame.h"
 #include "RhiOffscreenTarget.h"
 #include "RhiTexture.h"
 #include "SceneFile.h"
@@ -3975,6 +3976,24 @@ namespace
         const auto paused = profiler->Read();
         if (PLATFORM_WINDOWS)
         {
+            Require(initial.Preparation && initial.Preparation->MeshMisses == 2 &&
+                initial.Preparation->BuffersCreated == 2 && initial.Preparation->BufferBytes > 0 &&
+                initial.Preparation->PipelineCreateMs && initial.Preparation->VertexExpansionMs &&
+                initial.Preparation->GraphicsPsoMs && initial.Preparation->ComputePsoMs.has_value() == compute,
+                "Missing initial mesh preparation.");
+            Require(seam.Preparation && seam.Preparation->VertexUpdateMs && !seam.Preparation->MeshMissMs &&
+                paused.Preparation && paused.Preparation->MeshHits >= 2 && !paused.Preparation->VertexUpdateMs &&
+                !paused.Preparation->BufferCreateMs && !paused.Preparation->MeshMisses &&
+                paused.Preparation->DrawCommandsMs && paused.Preparation->MeshRecordMs &&
+                paused.Preparation->RecordFrameMs &&
+                *paused.Preparation->RecordFrameMs >= *paused.Preparation->MeshRecordMs,
+                "Mesh preparation leaked across revisions.");
+            Require(!rays || (initial.RayCacheReplaceMs && !paused.RayCacheReplaceMs),
+                "Ray scene replacement should be absent on a cached frame.");
+            Require(paused.SampleNumber == seam.SampleNumber + 1 && paused.PixelReadback &&
+                paused.PixelReadback->Bytes == moved.size() && paused.PixelReadback->CopyMs >= 0.0 &&
+                paused.PixelReadback->TotalMs >= paused.PixelReadback->CopyMs && paused.SlotReleaseMs,
+                "Readback must accompany exactly one completed sample.");
             std::cout << "Dynamic mesh compute " << compute << ", edits " << seam.DynamicMeshComputeEdits
                 << ", bytes initial/outer/seam/idle " << initial.DynamicMeshUploadBytes << '/'
                 << outer.DynamicMeshUploadBytes << '/' << seam.DynamicMeshUploadBytes << '/' << paused.DynamicMeshUploadBytes
@@ -4109,6 +4128,49 @@ namespace
             return std::array{pixels[offset], pixels[offset + 1], pixels[offset + 2]};
         };
 
+        {
+            auto options = settings;
+            options.Shadows = ShadowMethod::RayTraced8;
+            options.AmbientOcclusion = AmbientOcclusionMethod::RayTraced8;
+            options.Reflections = ReflectionMethod::RayTraced;
+            const auto draw = [&]
+            {
+                return renderer.RenderOffscreen(CaptureRenderFrame(kSize * 2, kSize, *scene, views, {}, nullptr, options));
+            };
+            const auto& profiler = renderer.GetGpuProfiler();
+            profiler->SetEnabled(true);
+            const auto component = rock->GetComponent<StaticMeshComponent>();
+            const auto included = draw();
+            const auto initial = profiler->Read();
+            component->SetVisibleInRayTracing(false);
+            const auto direct = draw();
+            const auto excluded = profiler->Read();
+            rock->SetActive(false);
+            const auto hidden = draw();
+            rock->SetActive(true);
+            Require(pixel(hidden, 48) != pixel(direct, 48) && draw() == direct,
+                "Opaque ray exclusion changed direct visibility or decal occlusion.");
+            const auto reused = profiler->Read();
+            component->SetVisibleInRayTracing(true);
+            Require(draw() == included, "Restoring an opaque ray caster changed the frame.");
+            const auto restored = profiler->Read();
+            if (PLATFORM_WINDOWS && renderer.SupportsRayTracing())
+            {
+                Require(initial.RayInstanceCount == 2 && excluded.RayInstanceCount == 1 &&
+                    reused.RayInstanceCount == 1 && reused.RaySurfaceUploadBytes == 0 &&
+                    !reused.Milliseconds[GpuPassIndex(RhiGpuPass::TopLevel)] &&
+                    restored.RayInstanceCount == 2 && restored.RaySurfaceUploadBytes > 0,
+                    "Opaque ray visibility did not preserve the remaining TLAS and surface rows.");
+            }
+            else if (!renderer.SupportsRayTracing())
+            {
+                Require(included == direct, "Ray exclusion changed the non-RT fallback.");
+            }
+            std::cout << "Opaque RT visibility " << initial.RayInstanceCount << '/' << excluded.RayInstanceCount
+                << '/' << reused.RayInstanceCount << '/' << restored.RayInstanceCount << ", reuse/restore bytes "
+                << reused.RaySurfaceUploadBytes << '/' << restored.RaySurfaceUploadBytes << '\n';
+            profiler->SetEnabled(false);
+        }
         const auto textured = renderer.RenderOffscreen(capture());
         decal->SetEnabled(false);
         const auto baseline = renderer.RenderOffscreen(capture());
@@ -4460,7 +4522,18 @@ namespace
 
             decal->SetReceiver(refractedBox);
             decal->SetEnabled(true);
+            const auto& profiler = renderer.GetGpuProfiler();
+            profiler->SetEnabled(true);
             const auto marked = sample(1.0f, 1.0f);
+            const auto delta = profiler->Read();
+            profiler->SetEnabled(false);
+            Require(!PLATFORM_WINDOWS || (delta.RaySurfaceUploadBytes > 0 && delta.RaySurfaceStaticUploadBytes == 0 &&
+                delta.SurfaceRebuild == RaySurfaceRebuild::NotRequired), "Adding a decal reuploaded static streams.");
+            const auto markedFrame = capture(probe);
+            WindowRenderer cold;
+            cold.InitializeOffscreen();
+            Require(renderer.RenderOffscreen(markedFrame) == cold.RenderOffscreen(markedFrame),
+                "Incremental transmission with a decal differed from a fresh target.");
             Require(marked[0] < trough[0] && marked[2] > trough[2] + 100 && marked[0] > 120,
                 "RT transmission lost the offscreen receiver's straight-alpha decal.");
             Require(sample(3.0f, 0.0f) == direct,
@@ -4477,7 +4550,110 @@ namespace
                 "The new projector failed to return to the offscreen receiver.");
             decal->SetEnabled(false);
             Require(sample(1.0f, 1.0f) == trough, "Disabling the decal did not restore transmission.");
+
+            // Replacing an image with the same asset identity must sample new pixels.
+            // A live, hidden mask can return without uploading the atlas again.
+            const auto mask = [](uint8_t alpha)
+            {
+                const std::array<uint8_t, 22> tga
+                {
+                    0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 0x28,
+                    255, 255, 255, alpha,
+                };
+                return std::make_shared<ColorTexture>(ColorTexture
+                {
+                    .Guid = {},
+                    .Pixels = Image::Decode(std::as_bytes(std::span(tga))),
+                });
+            };
+            const auto tint = decal->GetMaterial().Tint;
+            const auto opaque = mask(255);
+            decal->SetMaterial({.Tint = tint, .Texture = opaque});
+            decal->SetEnabled(true);
+            Require(sample(1.0f, 1.0f) == marked, "White transmission mask changed the decal.");
+            decal->SetMaterial({.Tint = tint, .Texture = mask(0)});
+            const std::weak_ptr<const ColorTexture> replaced = decal->GetMaterial().Texture;
+            Require(sample(1.0f, 1.0f) == trough, "The new transparent mask sampled the old atlas entry.");
+            decal->SetEnabled(false);
+            decal->SetMaterial({.Tint = tint, .Texture = opaque});
+            Require(replaced.expired(), "The atlas retained the replaced mask.");
+
+            profiler->SetEnabled(true);
+            Require(sample(1.0f, 1.0f) == trough, "A cached mask kept a hidden decal visible.");
+            decal->SetEnabled(true);
+            Require(sample(1.0f, 1.0f) == marked, "Restoring a cached mask lost its color.");
+            const auto restored = profiler->Read();
+            profiler->SetEnabled(false);
+            Require(!PLATFORM_WINDOWS || (restored.Preparation && restored.Preparation->RayColorAtlasBytes == 0),
+                "Restoring a resident mask reuploaded the atlas.");
+            decal->SetEnabled(false);
+            decal->SetMaterial({.Tint = tint});
         }
+    }
+
+    void VerifyRaySurfaceUpdates()
+    {
+        using Rows = std::vector<RhiRaySurfaceRow>;
+        const auto stream = [](size_t size, float tag)
+        {
+            return std::make_shared<const Rows>(size, RhiRaySurfaceRow{tag});
+        };
+        std::vector<RhiRayInstance> instances(2);
+        instances[0].VertexNormals = stream(1024, 1);
+        instances[0].VertexUvs = stream(512, 2);
+        instances[1].VertexNormals = stream(16, 3);
+        instances[1].VertexUvs = instances[0].VertexUvs;
+        RhiRaySurfaceLayout layout;
+        Rows gpu;
+        const auto update = [&](size_t changed, RaySurfaceRebuild reason = RaySurfaceRebuild::NotRequired)
+        {
+            auto table = BuildRaySurfaceUpdate(instances, layout);
+            Require(table.Rebuild == reason && table.Rows.size() == table.Uploads.front().Count + changed,
+                "Unexpected ray surface rebuild or static upload.");
+            gpu.resize(table.RowCount);
+            for (const auto range : table.Uploads)
+            {
+                Require(range.Source + range.Count <= table.Rows.size() && range.Destination + range.Count <= gpu.size(),
+                    "Ray surface upload exceeds allocation.");
+                std::copy_n(table.Rows.begin() + range.Source, range.Count, gpu.begin() + range.Destination);
+            }
+            for (size_t i = 0; i < instances.size(); ++i)
+            {
+                const auto matches = [&](size_t row, const Rows& rows)
+                {
+                    const auto first = static_cast<size_t>(gpu[i * 6 + row][3]);
+                    return first + rows.size() <= gpu.size() && std::equal(rows.begin(), rows.end(), gpu.begin() + first);
+                };
+                Require(matches(1, *instances[i].VertexNormals) && matches(5, *instances[i].VertexUvs),
+                    "Ray surface header addressed a stale stream.");
+            }
+            layout = std::move(table.Layout);
+        };
+
+        update(1552, RaySurfaceRebuild::Initial);
+        const auto capacity = layout.Capacity;
+        for (int pass = 0; pass < 64; ++pass)
+        {
+            std::weak_ptr<const Rows> retired = instances[1].VertexNormals;
+            instances[1].VertexNormals = stream(16, static_cast<float>(pass + 4));
+            update(16);
+            Require(retired.expired(), "A replaced stream remained referenced.");
+            instances.push_back(instances.front());
+            update(0);
+            std::swap(instances[0], instances[1]);
+            update(0);
+            instances[0].ProjectedDecals.resize(2);
+            instances[0].OverlayLayers.resize(1);
+            update(0);
+            instances.erase(instances.begin() + 1);
+            std::swap(instances[0], instances[1]);
+            instances[1].ProjectedDecals.clear();
+            instances[1].OverlayLayers.clear();
+            update(0);
+            Require(layout.Capacity == capacity && layout.Blocks.size() == 3, "Ray surface residency grew during churn.");
+        }
+        instances[1].VertexNormals = stream(capacity, 100);
+        update(1536 + capacity, RaySurfaceRebuild::Capacity);
     }
 
     void VerifyTransparency()
@@ -4555,6 +4731,52 @@ namespace
         };
 
         const auto ray = render();
+        {
+            // The first material disappears and returns ahead of a resident instance
+            // sharing its mesh. Neither its row nor its TLAS entry should change.
+            const auto pooled = red->GetComponent<StaticMeshComponent>();
+            const auto resident = green->GetComponent<StaticMeshComponent>();
+            const auto& profiler = renderer.GetGpuProfiler();
+            profiler->SetEnabled(true);
+            const auto snapshot = CaptureRenderFrame(kSize * 2, kSize, *scene, views, {}, nullptr, settings);
+            pooled->SetVisibleInRayTracing(false);
+            Require(resident->IsVisibleInRayTracing() && renderer.RenderOffscreen(snapshot) == ray,
+                "A component flag leaked into shared geometry or a captured frame.");
+            const auto both = profiler->Read();
+            const auto mixed = render();
+            const auto excluded = profiler->Read();
+            for (int cycle = 0; cycle < 3; ++cycle)
+            {
+                red->SetActive(false);
+                const auto hidden = render();
+                const auto idle = profiler->Read();
+                red->SetActive(true);
+                Require(render() == mixed && sample(hidden, 48, 38)[0] < sample(mixed, 48, 38)[0],
+                    "An excluded pooled effect disappeared or changed its direct color.");
+                const auto reused = profiler->Read();
+                if (PLATFORM_WINDOWS && renderer.SupportsRayTracing())
+                {
+                    Require(both.RayInstanceCount == 2 && excluded.RayInstanceCount == 1 &&
+                        idle.RayInstanceCount == 1 && reused.RayInstanceCount == 1 &&
+                        idle.RaySurfaceUploadBytes == 0 && reused.RaySurfaceUploadBytes == 0 &&
+                        !idle.Milliseconds[GpuPassIndex(RhiGpuPass::TopLevel)] &&
+                        !reused.Milliseconds[GpuPassIndex(RhiGpuPass::TopLevel)],
+                        "Recycling an excluded instance invalidated the ray scene.");
+                }
+            }
+            resident->SetVisibleInRayTracing(false);
+            const auto allExcluded = render();
+            resident->SetVisibleInRayTracing(true);
+            pooled->SetVisibleInRayTracing(true);
+            Require(render() == ray, "Restoring ray visibility failed.");
+            const auto restored = profiler->Read();
+            std::cout << "RT visibility instances " << both.RayInstanceCount << '/' << excluded.RayInstanceCount
+                << '/' << restored.RayInstanceCount << ", uploads " << excluded.RaySurfaceUploadBytes
+                << '/' << restored.RaySurfaceUploadBytes << ", red " << int(sample(mixed, 48, 38)[0]) << '\n';
+            settings.Transparency = TransparencyMethod::Rasterized;
+            Require(render() == allExcluded, "Excluded sheets must retain raster visibility.");
+            profiler->SetEnabled(false);
+        }
         settings.Transparency = TransparencyMethod::Rasterized;
         const auto raster = render();
         red->SetActive(false);
@@ -4845,6 +5067,14 @@ namespace
             const auto visible = renderProbe(kSize * 2);
             blocker->SetActive(true);
             const auto hidden = renderProbe(kSize * 2);
+            if (method == TransparencyMethod::RayTraced)
+            {
+                WindowRenderer cold;
+                cold.InitializeOffscreen();
+                auto reference = CaptureRenderFrame(kSize * 2, kSize, *scene, views, {}, nullptr, settings);
+                reference.Light = frame.Light;
+                Require(hidden == cold.RenderOffscreen(reference), "Incremental reflection differed from a fresh target.");
+            }
             blocker->SetActive(false);
             for (const auto& view : views)
             {
@@ -5043,9 +5273,18 @@ namespace
             profiler->SetEnabled(false);
             if (PLATFORM_WINDOWS)
             {
+                Require(initial.FrameId != 0 && moving.FrameId == initial.FrameId + 1 &&
+                    paused.FrameId == moving.FrameId + 1 && moving.WaitReason == RhiFenceWait::Readback &&
+                    moving.WaitFence == moving.FrameId && moving.QueueDepth == 1 &&
+                    moving.Timeline.EncodeStart > 0 && moving.Timeline.EncodeStart <= moving.Timeline.SubmitStart &&
+                    moving.Timeline.SubmitStart <= moving.Timeline.SubmitEnd && moving.Timeline.PresentEnd == 0,
+                    "Offscreen timings must describe the exact synchronous submission and its fence.");
                 Require(initial.SampleNumber > 0 && moving.SampleNumber > initial.SampleNumber &&
                     paused.SampleNumber > moving.SampleNumber &&
-                    initial.RaySurfaceUploadBytes > moving.RaySurfaceUploadBytes &&
+                    // The previous frame already used mappedQuad. Adding a second
+                    // instance and changing both poses must each write only headers.
+                    initial.RaySurfaceStaticUploadBytes == 0 && moving.RaySurfaceStaticUploadBytes == 0 &&
+                    initial.RaySurfaceUploadBytes == moving.RaySurfaceUploadBytes &&
                     moving.RaySurfaceUploadBytes > 0 && paused.RaySurfaceUploadBytes == 0,
                     "Ray surface uploads must omit resident UVs and skip unchanged geometry.");
                 for (const auto pass : {RhiGpuPass::Deformation, RhiGpuPass::BottomLevel,
@@ -5858,6 +6097,7 @@ namespace
             VerifyShadows(engine, *scene, *camera, *box, *light);
             VerifyLighting(engine, *light);
             VerifyReflections(engine, *scene, *camera, *box, *light);
+            VerifyRaySurfaceUpdates();
             VerifyTransparency();
 
             // Exercise both view rendering and picking with no authored vertex channels beyond position.

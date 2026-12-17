@@ -7,6 +7,7 @@ namespace libe
         std::lock_guard lock(m_mutex);
         if (enabled && !m_enabled.load(std::memory_order_relaxed))
         {
+            m_enabledSince = RhiFrameTimeline::Now();
             m_latest = {};
         }
         m_enabled.store(enabled, std::memory_order_release);
@@ -26,7 +27,9 @@ namespace libe
     void RhiGpuProfiler::Publish(RhiGpuTimings timings)
     {
         std::lock_guard lock(m_mutex);
-        if (m_enabled.load(std::memory_order_relaxed))
+        // A previous capture can finish after the profiler was closed and reopened.
+        if (m_enabled.load(std::memory_order_relaxed) &&
+            (!timings.Timeline.EncodeStart || timings.Timeline.EncodeStart >= m_enabledSince))
         {
             timings.SampleNumber = m_latest.SampleNumber + 1;
             m_latest = timings;

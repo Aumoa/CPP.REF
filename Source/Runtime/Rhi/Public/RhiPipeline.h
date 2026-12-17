@@ -108,6 +108,7 @@ namespace libe
 
         void Initialize(RhiDevice& device, const RhiPipelineDesc& desc);
 
+        // Latest ordered upload for subsequent draws, not a GPU completion signal.
         uint64_t GetUploadedRevision() const noexcept
         {
             return m_uploadedRevision;

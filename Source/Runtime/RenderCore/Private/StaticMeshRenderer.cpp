@@ -4,6 +4,7 @@
 #include "ToonOutline.h"
 #endif
 #include "RhiFrame.h"
+#include "RhiPreparationTimer.h"
 #include "RhiDevice.h"
 #include "LightingEffectPass.h"
 #include "PlatformDefines.h"
@@ -139,6 +140,7 @@ namespace libe
             {
                 return;
             }
+            const detail::PreparationTimer updates(&RhiRenderPreparation::VertexUpdateMs);
             // A deliberately replayed older packet must restore even pages that
             // were modified only after the captured revision.
             const auto base = uploaded < snapshot.Revision ? uploaded : 0;
@@ -480,10 +482,15 @@ namespace libe
 
     void StaticMeshRenderer::RemoveExpiredMeshes()
     {
-        std::erase_if(m_meshes, [](const auto& entry)
+        const detail::PreparationTimer cleanup(&RhiRenderPreparation::CacheCleanupMs);
+        const auto removed = std::erase_if(m_meshes, [](const auto& entry)
         {
             return entry.second.Source.expired();
         });
+        if (auto* stats = detail::PreparationCapture::Current())
+        {
+            stats->MeshEvictions += static_cast<uint32_t>(removed);
+        }
         for (auto& entry : m_meshes)
         {
             std::erase_if(entry.second.Surfaces, [](const auto& surface)
@@ -499,6 +506,10 @@ namespace libe
         {
             return entry.first.expired();
         });
+        std::erase_if(m_rayColorRegions, [](const auto& entry)
+        {
+            return entry.second.Source.expired();
+        });
     }
 
     StaticMeshRenderer::MeshEntry& StaticMeshRenderer::GetMesh(RhiDevice& device, const StaticMeshInstance& instance)
@@ -511,8 +522,13 @@ namespace libe
                 std::shared_ptr<const void>(instance.Mesh));
         const auto* identity = source.get();
         const auto found = m_meshes.find(identity);
+        auto* stats = detail::PreparationCapture::Current();
         if (found != m_meshes.end())
         {
+            if (stats)
+            {
+                ++stats->MeshHits;
+            }
             if (instance.Dynamic)
             {
                 found->second.Minimum = instance.Dynamic->Minimum;
@@ -521,6 +537,12 @@ namespace libe
             return found->second;
         }
 
+        const detail::PreparationTimer miss(&RhiRenderPreparation::MeshMissMs);
+        if (stats)
+        {
+            ++stats->MeshMisses;
+        }
+        detail::PreparationTimer expansion(&RhiRenderPreparation::VertexExpansionMs);
         const auto& positions = instance.Mesh->Positions;
         const auto& indices = instance.Mesh->Indices;
         const auto& normals = instance.Mesh->Normals;
@@ -558,6 +580,7 @@ namespace libe
         {
             const auto vertices = MakeSkinVertices(*instance.DeformationSource->Skin, indices);
 
+            expansion.Stop();
             static_assert(sizeof(Matrix4x4f) == 64);
             auto pipeline = std::make_shared<RhiPipeline>();
             pipeline->Initialize(device, RhiPipelineDesc
@@ -604,6 +627,7 @@ namespace libe
                 }
             }
 #endif
+            expansion.Stop();
             pipeline->Initialize(device, RhiPipelineDesc
             {
                 .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshVertex)),
@@ -692,6 +716,7 @@ namespace libe
             }
         }
 
+        expansion.Stop();
         auto pipeline = std::make_shared<RhiPipeline>();
         pipeline->Initialize(device, RhiPipelineDesc
         {
@@ -847,7 +872,7 @@ namespace libe
         std::vector<std::shared_ptr<const ColorTexture>> sources;
         for (const auto& instance : instances)
         {
-            if (!instance.IsCameraOnly && instance.Surface && HasInvertibleScale(instance) &&
+            if (instance.IsVisibleInRayTracing && !instance.IsCameraOnly && instance.Surface && HasInvertibleScale(instance) &&
                 instance.Surface->SamplesBaseColorTexture && instance.Surface->BaseColorTexture)
             {
                 sources.push_back(instance.Surface->BaseColorTexture);
@@ -855,65 +880,130 @@ namespace libe
         }
         for (const auto& decal : decals)
         {
-            if (decal.Material.Texture)
+            if (decal.ReceiverIndex < instances.size() && instances[decal.ReceiverIndex].IsVisibleInRayTracing && decal.Material.Texture)
             {
                 sources.push_back(decal.Material.Texture);
             }
         }
         std::ranges::sort(sources, std::ranges::less{}, &std::shared_ptr<const ColorTexture>::get);
         sources.erase(std::unique(sources.begin(), sources.end()), sources.end());
-        if (m_rayColors && sources == m_rayColorSources)
+
+        // Admit the same sources as a dense atlas, regardless of the cache's history.
+        const auto dimension = std::bit_floor(device.GetInfo().MaxTextureDimension);
+        const auto capacity = std::size_t(dimension) * dimension;
+        std::size_t active = 0;
+        std::size_t missing = 0;
+        std::size_t hits = 0;
+        const auto resident = [&](const auto& source)
+        {
+            const auto found = m_rayColorRegions.find(source.get());
+            return found != m_rayColorRegions.end() && !found->second.Source.expired();
+        };
+        const auto dropped = std::erase_if(sources, [&](const auto& source)
+        {
+            const auto size = source->Pixels.GetPixels().size_bytes() / 4;
+            if (size > capacity - active)
+            {
+                return true;
+            }
+            active += size;
+            if (resident(source))
+            {
+                ++hits;
+            }
+            else
+            {
+                missing += size;
+            }
+            return false;
+        });
+        ensure(dropped == 0);
+
+        // Keep at most 2 MiB of inactive texels (including slack/padding) and
+        // cap metadata independently for scenes with many one-pixel textures.
+        constexpr std::size_t kReserveTexels = 1024 * 1024 / 4;
+        constexpr std::size_t kMaxIdleSources = 256;
+        const auto allocated = std::size_t(m_rayColorWidth) * m_rayColorHeight;
+        const auto used = std::size_t(m_rayColorWidth) * m_rayColorUsedRows;
+        const bool reuse = m_rayColors && missing <= allocated - used &&
+            allocated <= active + 2 * kReserveTexels && m_rayColorRegions.size() <= hits + kMaxIdleSources;
+        if (reuse && missing == 0)
         {
             return;
         }
 
-        // Pack source texels in a linear stream. The shader clamps within each source image,
-        // so adjoining images need neither padding nor resampling.
-        const auto dimension = std::bit_floor(device.GetInfo().MaxTextureDimension);
-        const auto capacity = std::size_t(dimension) * dimension;
+        const detail::PreparationTimer atlas(&RhiRenderPreparation::RayColorAtlasMs);
+        if (active == 0)
+        {
+            m_rayColors = GetBaseColorTexture(device, nullptr);
+            m_rayColorRegions.clear();
+            m_rayColorWidth = m_rayColorHeight = m_rayColorUsedRows = 0;
+            return;
+        }
+
+        // Append only to untouched rows. Even a recorded, unsubmitted draw can
+        // still sample every previous offset. Compaction always uses a new texture.
+        const auto width = reuse ? m_rayColorWidth :
+            std::bit_ceil(static_cast<uint32_t>(std::min<std::size_t>(dimension, active)));
+        const auto firstRow = reuse ? m_rayColorUsedRows : 0u;
+        const auto count = reuse ? missing : active;
+        const auto rows = static_cast<uint32_t>((count + width - 1) / width);
+        const auto spare = std::min(std::max(rows / 8, 1u), static_cast<uint32_t>(kReserveTexels / width));
+        const auto uploadRows = reuse ? rows : std::min(dimension, rows + spare);
+        std::vector<std::byte> pixels(std::size_t(width) * uploadRows * 4);
         decltype(m_rayColorRegions) regions;
-        std::size_t count = 0;
+        uint32_t offset = 0;
         for (const auto& source : sources)
         {
-            const auto width = source->Pixels.GetWidth();
-            const auto height = source->Pixels.GetHeight();
-            const auto size = std::size_t(width) * height;
-            if (size <= capacity - count)
+            if (reuse && resident(source))
             {
-                regions.emplace(source.get(), std::array
-                {
-                    static_cast<uint32_t>(count) + 1u, width, height,
-                });
-                count += size;
+                continue;
+            }
+
+            const auto& image = source->Pixels;
+            regions.emplace(source.get(), RayColorRegion
+            {
+                .Source = source,
+                .Texels = {firstRow * width + offset + 1u, image.GetWidth(), image.GetHeight()},
+            });
+            std::ranges::copy(image.GetPixels(), pixels.begin() + std::size_t(offset) * 4);
+            offset += image.GetWidth() * image.GetHeight();
+        }
+
+        if (auto* stats = detail::PreparationCapture::Current())
+        {
+            stats->RayColorAtlasBytes += pixels.size();
+        }
+        if (reuse)
+        {
+            m_rayColors->Update(RhiTextureRegion
+            {
+                .Y = firstRow,
+                .Width = width,
+                .Height = rows,
+                .Pixels = pixels,
+            });
+            for (auto& [key, region] : regions)
+            {
+                m_rayColorRegions.insert_or_assign(key, std::move(region));
             }
         }
-        ensure(regions.size() == sources.size());
-
-        auto texture = count == 0 ? GetBaseColorTexture(device, nullptr) : std::make_shared<RhiTexture>();
-        if (count != 0)
+        else
         {
-            const auto width = std::bit_ceil(static_cast<uint32_t>(std::min<std::size_t>(dimension, count)));
-            const auto height = static_cast<uint32_t>((count + width - 1u) / width);
-            std::vector<std::byte> pixels(std::size_t(width) * height * 4);
-            for (const auto& source : sources)
-            {
-                if (const auto region = regions.find(source.get()); region != regions.end())
-                {
-                    std::ranges::copy(source->Pixels.GetPixels(), pixels.begin() + (region->second[0] - 1u) * 4u);
-                }
-            }
+            auto texture = std::make_shared<RhiTexture>();
             texture->Initialize(device, RhiTextureDesc
             {
                 .Width = width,
-                .Height = height,
+                .Height = uploadRows,
                 .Pixels = pixels,
                 .Format = RhiTextureFormat::Rgba8Srgb,
             });
+            m_rayColors = std::move(texture);
+            m_rayColorRegions = std::move(regions);
+            m_rayColorWidth = width;
+            m_rayColorHeight = uploadRows;
         }
-
-        m_rayColorSources = std::move(sources);
-        m_rayColorRegions = std::move(regions);
-        m_rayColors = std::move(texture);
+        m_rayColorUsedRows = firstRow + rows;
     }
 
     const std::shared_ptr<RhiPipeline>& StaticMeshRenderer::GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh,
@@ -1046,6 +1136,7 @@ namespace libe
             return;
         }
 
+        const detail::PreparationTimer record(&RhiRenderPreparation::MeshRecordMs);
         PreparePipelines(device, settings);
         const bool hasSceneOverlays = std::ranges::any_of(instances, [](const auto& instance)
         {
@@ -1147,12 +1238,14 @@ namespace libe
             return pass && pass->RequiresRayScene();
         }) && std::ranges::any_of(instances, [](const auto& instance)
         {
-            return !instance.IsCameraOnly && !IsTranslucent(instance) && HasInvertibleScale(instance);
+            return instance.IsVisibleInRayTracing && !instance.IsCameraOnly && !IsTranslucent(instance) &&
+                HasInvertibleScale(instance);
         });
         const bool faceShadows = LIBE_WITH_TOON_RENDERING && useRayTracing && m_effects[0] && m_effects[0]->RequiresRayScene() &&
             std::ranges::any_of(instances, [](const auto& instance)
             {
-                return !instance.IsCameraOnly && instance.FaceShadowGroup != 0 && instance.Surface && instance.Surface->CastsFaceShadow &&
+                return instance.IsVisibleInRayTracing && !instance.IsCameraOnly && instance.FaceShadowGroup != 0 &&
+                    instance.Surface && instance.Surface->CastsFaceShadow &&
                     HasInvertibleScale(instance);
             });
 
@@ -1160,17 +1253,18 @@ namespace libe
         const bool opaqueRayReflections = useRayTracing && reflection && reflection->RequiresRayScene();
 
         const auto& deviceInfo = device.GetInfo();
-        const auto isWorldTranslucent = [](const StaticMeshInstance& instance)
+        const auto isRayTranslucent = [](const StaticMeshInstance& instance)
         {
-            return IsTranslucent(instance) && !IsSurfaceOverlay(instance) && !instance.Surface->IsOpaqueSceneOverlay &&
+            return instance.IsVisibleInRayTracing && IsTranslucent(instance) && !IsSurfaceOverlay(instance) &&
+                !instance.Surface->IsOpaqueSceneOverlay &&
                 HasDirectView(instance);
         };
         const auto isSecondaryRayTarget = [&](const StaticMeshInstance& instance)
         {
-            return isWorldTranslucent(instance) && !instance.IsCameraOnly &&
+            return isRayTranslucent(instance) && !instance.IsCameraOnly &&
                 (!instance.Surface->SamplesOpaqueScene || instance.Surface->HasSecondaryRayEntry);
         };
-        const bool hasTransparency = std::ranges::any_of(instances, isWorldTranslucent);
+        const bool hasTransparency = std::ranges::any_of(instances, isRayTranslucent);
         bool rayTransparency = false;
         const char* transparencyPath = nullptr;
         std::size_t offsetCount = 0;
@@ -1188,7 +1282,7 @@ namespace libe
             {
                 for (const auto& instance : instances)
                 {
-                    if (!isWorldTranslucent(instance))
+                    if (!isRayTranslucent(instance))
                     {
                         continue;
                     }
@@ -1240,7 +1334,10 @@ namespace libe
         }
 
         const bool rasterQueries = deviceInfo.SupportsRayQuery && deviceInfo.SupportsRaySurfaceConstants;
-        const bool rayTransmission = rayTransparency && samplesScene;
+        const bool rayTransmission = rayTransparency && samplesScene && std::ranges::any_of(instances, [&](const auto& instance)
+        {
+            return isRayTranslucent(instance) && instance.Surface->SamplesOpaqueScene;
+        });
         const bool usesRayColors = opaqueRayReflections || rayTransmission;
         if (usesRayColors)
         {
@@ -1254,7 +1351,7 @@ namespace libe
                 check(decal.ReceiverIndex < instances.size());
                 const auto& receiver = instances[decal.ReceiverIndex];
                 const auto& tint = decal.Material.Tint.Values;
-                if (receiver.DeformationSource || receiver.IsCameraOnly || IsTranslucent(receiver) ||
+                if (!receiver.IsVisibleInRayTracing || receiver.DeformationSource || receiver.IsCameraOnly || IsTranslucent(receiver) ||
                     tint[3] <= 0.0f || !std::ranges::all_of(tint, [](float channel)
                     {
                         return std::isfinite(channel);
@@ -1272,7 +1369,7 @@ namespace libe
                 {
                     .WorldToProjector = {},
                     .Tint = tint,
-                    .Texture = decal.Material.Texture ? region->second : std::array<uint32_t, 3>(),
+                    .Texture = decal.Material.Texture ? region->second.Texels : std::array<uint32_t, 3>(),
                 };
                 for (std::size_t axis = 0; axis < 3; ++axis)
                 {
@@ -1323,6 +1420,27 @@ namespace libe
             RhiRaySurfaceRow{kDefaultMeshColor[0], kDefaultMeshColor[1], kDefaultMeshColor[2], 1.0f},
         };
         const uint32_t defaultMaterial = target.AddSurfaceMaterial({0.5f}, defaultColor);
+        const auto addMaterial = [&](const StaticMeshSurface& surface)
+        {
+            return target.AddSurfaceMaterial({surface.Reflectance.Roughness, surface.Reflectance.Metallic}, surface.Values);
+        };
+        // RT records store material offsets. Append raster-only materials last so pooled
+        // effects cannot shift those offsets. Keep draw order and receiver indices intact.
+        m_rayMaterialRows.clear();
+        if ((useRayTracing || rayTransparency) && std::ranges::any_of(instances, [](const auto& instance)
+            {
+                return !instance.IsVisibleInRayTracing && instance.Surface;
+            }))
+        {
+            for (const auto& instance : instances)
+            {
+                if (instance.IsVisibleInRayTracing && instance.Surface)
+                {
+                    m_rayMaterialRows.push_back(addMaterial(*instance.Surface));
+                }
+            }
+        }
+        std::size_t rayMaterialIndex = 0;
         static const auto noPosePalette = std::make_shared<const Matrix4x4f>(Matrix4x4f::Identity());
         std::size_t offsetIndex = 0;
         for (std::size_t instanceIndex = 0; instanceIndex < instances.size(); ++instanceIndex)
@@ -1336,9 +1454,13 @@ namespace libe
             }
             const auto& pose = instance.Deformation;
             const auto* surface = instance.Surface ? &*instance.Surface : nullptr;
-            const uint32_t materialRow = surface ? target.AddSurfaceMaterial(
-                {surface->Reflectance.Roughness, surface->Reflectance.Metallic}, surface->Values) : defaultMaterial;
-            const auto* offset = rayTransparency && isWorldTranslucent(instance) && instance.Surface->VertexShader ?
+            uint32_t materialRow = defaultMaterial;
+            if (surface)
+            {
+                materialRow = instance.IsVisibleInRayTracing && !m_rayMaterialRows.empty() ?
+                    m_rayMaterialRows[rayMaterialIndex++] : addMaterial(*surface);
+            }
+            const auto* offset = rayTransparency && isRayTranslucent(instance) && instance.Surface->VertexShader ?
                 &m_offsetMeshes[offsetIndex++] : nullptr;
             if (offset)
             {
@@ -1372,9 +1494,9 @@ namespace libe
             const auto colorRegion = usesRayColors && colorTexture ? m_rayColorRegions.find(colorTexture) : m_rayColorRegions.end();
             const bool hasRayColor = colorRegion != m_rayColorRegions.end();
             const bool tracesOverlay = usesRayColors && (!colorTexture || hasRayColor);
-            const bool tracesInstance = isWorldTranslucent(instance) ? rayTransparency :
+            const bool tracesInstance = isRayTranslucent(instance) ? rayTransparency :
                 (!instance.IsCameraOnly && (overlay ? tracesOverlay : (!translucent && (useRayTracing || rayTransmission))));
-            if (tracesInstance && HasInvertibleScale(instance))
+            if (instance.IsVisibleInRayTracing && tracesInstance && HasInvertibleScale(instance))
             {
                 const bool castsFaceShadow = faceShadows && !translucent && surface && surface->CastsFaceShadow &&
                     instance.FaceShadowGroup != 0;
@@ -1400,7 +1522,7 @@ namespace libe
                     .Mask = overlay ? kRhiSurfaceOverlayRayMask : mask,
                     .VertexUvs = surface && (translucent || usesRayColors) ? mesh.VertexUvs : nullptr,
                 };
-                const auto textureRegion = hasRayColor ? colorRegion->second : std::array<uint32_t, 3>();
+                const auto textureRegion = hasRayColor ? colorRegion->second.Texels : std::array<uint32_t, 3>();
 
                 if (normalToWorld)
                 {
@@ -1473,13 +1595,14 @@ namespace libe
 
             if (translucent)
             {
-                if ((overlay || opaqueSceneOverlay || !rayTransparency) && HasDirectView(instance))
+                if ((overlay || opaqueSceneOverlay || !rayTransparency || !instance.IsVisibleInRayTracing) && HasDirectView(instance))
                 {
                     const auto minimum = pose ? pose->Minimum : mesh.Minimum;
                     const auto maximum = pose ? pose->Maximum : mesh.Maximum;
                     const auto center = ((minimum + maximum) * 0.5f).Values;
                     const auto world = localToWorld.TransformVector(Vector4f(center[0], center[1], center[2], 1.0f));
-                    const bool raySurface = traceReflections && surface->SamplesOpaqueScene && !opaqueSceneOverlay;
+                    const bool raySurface = traceReflections && rasterQueries && usesRayColors &&
+                        surface->SamplesOpaqueScene && !opaqueSceneOverlay;
                     auto& rasterDraws = opaqueSceneOverlay ? opaqueSceneOverlays : (overlay ? surfaceOverlays : translucentDraws);
                     rasterDraws.push_back(TranslucentDraw
                     {
@@ -1545,6 +1668,7 @@ namespace libe
                 .NormalToWorld = normalToWorld,
             });
         }
+        const detail::PreparationTimer commands(&RhiRenderPreparation::DrawCommandsMs);
         for (const auto& overlay : rayOverlays)
         {
             target.AddRayInstance(overlay.Ray);
@@ -1792,7 +1916,8 @@ namespace libe
                 });
             }
         }
-        else if (!translucentDraws.empty())
+        // Excluded translucent effects still need a direct draw after the RT composite.
+        if (!translucentDraws.empty())
         {
             RecordRasterTransparency(target, views, translucentDraws, viewConstants, reflectionsEnabled);
         }
@@ -1940,7 +2065,7 @@ namespace libe
         m_colorTextures.clear();
         m_decalTextures.clear();
         m_whiteTexture.reset();
-        m_rayColorSources.clear();
+        m_rayColorWidth = m_rayColorHeight = m_rayColorUsedRows = 0;
         m_rayColorRegions.clear();
         m_rayColors.reset();
         m_lighting.reset();
@@ -1953,6 +2078,7 @@ namespace libe
         m_rayTransparency.reset();
         m_transparencyComposite.reset();
         m_offsetMeshes.clear();
+        m_rayMaterialRows.clear();
         m_settings.reset();
         m_translucentReflectionPath = nullptr;
         m_transparencyPath = nullptr;

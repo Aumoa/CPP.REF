@@ -6,6 +6,7 @@
 #include "DirectionalLightComponent.h"
 #include "ProjectedDecalComponent.h"
 #include "RenderThread.h"
+#include "RhiPreparationTimer.h"
 #include "SkeletalMeshComponent.h"
 #include "StaticMeshComponent.h"
 #include <algorithm>
@@ -278,6 +279,7 @@ namespace libe
                     .WorldMatrix = worldMatrix,
                     .VisibleInViews = std::move(visibleInViews),
                     .IsCameraOnly = isCameraOnly,
+                    .IsVisibleInRayTracing = !staticMesh || staticMesh->IsVisibleInRayTracing(),
                     .Dynamic = std::move(dynamic),
                 });
             });
@@ -412,9 +414,12 @@ namespace libe
 #if !PLATFORM_ANDROID && !PLATFORM_IOS
     bool Engine::Tick()
     {
+        RhiFrameTimeline timeline;
         if (m_renderThread)
         {
-            m_renderThread->RethrowFailure();
+            timeline.InputWaitStart = RhiFrameTimeline::Now();
+            m_renderThread->WaitForInputCapacity();
+            timeline.InputWaitEnd = RhiFrameTimeline::Now();
         }
         const bool waitForEvents = m_waitForEvents && !(m_overlay && m_overlay->HasAdditionalWindows());
         // Wake on native input. Bound the idle wait for background work, render failures
@@ -447,12 +452,14 @@ namespace libe
             m_frameTimer.Reset();
         }
 
-        return TickWindow(surface, m_frameTimer.Advance(), m_application.ConsumeRedrawRequest());
+        return TickWindow(surface, m_frameTimer.Advance(), m_application.ConsumeRedrawRequest(), timeline);
     }
 #endif
 
-    bool Engine::TickWindow(const WindowSurface& surface, float deltaTime, bool forceRedraw)
+    bool Engine::TickWindow(const WindowSurface& surface, float deltaTime, bool forceRedraw,
+        RhiFrameTimeline timeline)
     {
+        timeline.GameStart = RhiFrameTimeline::Now();
         TickSimulation(deltaTime);
         if (!m_scene)
         {
@@ -477,6 +484,7 @@ namespace libe
         m_isIdle = !frame && !presentedAdditional;
         if (frame)
         {
+            frame->Timeline = timeline;
             SubmitWindowFrame(m_renderer, std::move(*frame));
         }
         return true;
@@ -726,7 +734,13 @@ namespace libe
 
     void WindowRenderer::RecordFrame(RhiFrame& target, const RenderFrameData& frame)
     {
-        target.SetGpuProfiler(m_gpuProfiler);
+        std::optional<RhiRenderPreparation> preparation;
+        if (PLATFORM_WINDOWS && m_gpuProfiler->IsEnabled())
+        {
+            preparation.emplace();
+        }
+        const detail::PreparationCapture capture(preparation ? &*preparation : nullptr);
+        detail::PreparationTimer recording(&RhiRenderPreparation::RecordFrameMs);
         m_staticMeshRenderer.RemoveExpiredMeshes();
 
         if (!frame.Views.empty())
@@ -777,6 +791,8 @@ namespace libe
             m_postProcessRenderer.ResetExposure();
         }
         m_slateRenderer.Record(&target, frame.Width, frame.Height, frame.Draws);
+        recording.Stop();
+        target.SetGpuProfiler(m_gpuProfiler, frame.Timeline, preparation);
     }
 
 #endif

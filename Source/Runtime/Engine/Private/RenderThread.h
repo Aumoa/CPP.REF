@@ -19,7 +19,7 @@ namespace libe
 
         void Submit(WindowRenderer& renderer, RenderFrameData frame);
         void Detach(WindowRenderer& renderer) noexcept;
-        void RethrowFailure();
+        void WaitForInputCapacity();
 
     private:
         void Run() noexcept;

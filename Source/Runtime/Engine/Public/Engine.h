@@ -89,7 +89,8 @@ namespace libe
         friend class MobileGraphics;
         std::optional<RenderFrameData> CaptureFrame(uint32_t width, uint32_t height, float dpiScale,
             float deltaTime, bool forceRedraw);
-        bool TickWindow(const WindowSurface& surface, float deltaTime, bool forceRedraw);
+        bool TickWindow(const WindowSurface& surface, float deltaTime, bool forceRedraw,
+            RhiFrameTimeline timeline = {});
         std::span<const OverlayView> GetFrameViews(Scene& scene, uint32_t width, uint32_t height, float deltaTime,
             std::optional<OverlayView>& gameView);
         bool ApplyFrameInput(uint32_t width, uint32_t height, std::span<const PlatformEvent> events, bool windowed, float dpiScale = 1);

@@ -76,6 +76,7 @@ namespace libe
         // Indexed by the frame's view list. An empty list means visible in every view.
         std::vector<uint8_t> VisibleInViews = {};
         bool IsCameraOnly = false;
+        bool IsVisibleInRayTracing = true;
         std::shared_ptr<const DynamicMeshSnapshot> Dynamic = nullptr;
     };
 
@@ -145,13 +146,22 @@ namespace libe
 
         std::unordered_map<const void*, MeshEntry> m_meshes;
         std::vector<OffsetMesh> m_offsetMeshes;
+        std::vector<uint32_t> m_rayMaterialRows;
         std::vector<RhiVertex> m_vertices;
         std::map<std::weak_ptr<const ColorTexture>, std::weak_ptr<RhiTexture>, std::owner_less<>> m_colorTextures;
         std::map<std::weak_ptr<const ColorTexture>, std::shared_ptr<RhiTexture>, std::owner_less<>> m_decalTextures;
         std::shared_ptr<RhiTexture> m_whiteTexture;
-        std::vector<std::shared_ptr<const ColorTexture>> m_rayColorSources;
-        std::unordered_map<const ColorTexture*, std::array<uint32_t, 3>> m_rayColorRegions;
+        struct RayColorRegion
+        {
+            std::weak_ptr<const ColorTexture> Source;
+            std::array<uint32_t, 3> Texels;
+        };
+
+        std::unordered_map<const ColorTexture*, RayColorRegion> m_rayColorRegions;
         std::shared_ptr<RhiTexture> m_rayColors;
+        uint32_t m_rayColorWidth = 0;
+        uint32_t m_rayColorHeight = 0;
+        uint32_t m_rayColorUsedRows = 0;
         std::shared_ptr<RhiPipeline> m_lighting;
         std::shared_ptr<RhiPipeline> m_adaptiveLighting;
         std::shared_ptr<RhiPipeline> m_shadowRefinement;

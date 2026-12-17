@@ -2,7 +2,7 @@
 
 RenderCore's RenderContext owns a window-backed RhiDevice and RhiSwapchain and selects D3d12Rhi on Windows, VulkanRhi on Linux and Android, or MetalRhi on macOS and iOS. Each WindowRenderer records scene draws for its visible RenderViews, then composes Slate and presents once. SlateCore defines the SlateRenderer contract and SlateRhiRenderer owns the UI shaders. The desktop editor opens Game View by default. [SharedScene](NativeBuild.md#shared-native-game) uses this path on desktop and mobile. For standalone mobile RHI probes, Launch owns the device and swapchain directly.
 
-RHI exposes a narrow generic pipeline and frame command contract. Each pipeline supplies its compiled shaders, optional immutable float3 position/color vertices with opt-in float3 normals, and a straight-alpha blending choice. RhiFrame records CPU draw commands for both window and offscreen targets. BeginFrame starts recording, Draw appends validated commands in order, and CancelFrame discards unsubmitted commands. The window target submits and displays with Present; the desktop offscreen target submits and reads back with ReadPixels. Call Draw only while a frame is active. This precondition is diagnosed with check when DO_CHECK is enabled. A device-backed RhiPipeline is owned by its renderer; recorded commands retain a shared reference through submission or cancellation. Targets reject pipelines belonging to another device. Releasing a pipeline waits for GPU use to finish.
+RHI exposes a narrow generic pipeline and frame command contract. Each pipeline supplies its compiled shaders, optional immutable float3 position/color vertices with opt-in float3 normals, and a straight-alpha blending choice. RhiFrame records CPU draw commands for both window and offscreen targets. BeginFrame starts recording, Draw appends validated commands in order, and CancelFrame discards unsubmitted commands. The window target submits and displays with Present; the desktop offscreen target submits and reads back with ReadPixels. Call Draw only while a frame is active. This precondition is diagnosed with check when DO_CHECK is enabled. A device-backed RhiPipeline is owned by its renderer; recorded commands retain a shared reference through submission or cancellation. Targets reject pipelines belonging to another device. On D3D12 a submitted slot retains the pipeline through GPU completion, so dropping the renderer reference does not drain the queue.
 
 ## Static meshes
 
@@ -125,6 +125,32 @@ world-translucent mesh, the renderer sorts and draws world translucency per
 view in raster. World transparency can use its shared RT path when the submitted
 translucent meshes are visible in every view.
 
+### Per-component ray visibility
+
+For short-lived debris, call `mesh->SetVisibleInRayTracing(false)` on the
+`StaticMeshComponent` when creating the pool. In C# use
+`mesh.VisibleInRayTracing = false;`. Read it with `IsVisibleInRayTracing()`
+in C++. New components default to true. The runtime flag survives activation
+and mesh replacement (including dynamic sections). It is captured with the
+frame, so it never edits a shared asset or changes an earlier snapshot.
+Reapply it on scene creation or reload. Set true to restore normal eligibility.
+Camera filters and actor activity still apply.
+
+The shared RenderCore path omits the component from the ray scene, including
+its overlay hits and projected decals on it. It cannot block RT shadows or AO,
+or be hit by reflection or transmission rays. Raster surfaces can still receive
+lighting and appear in screen-space effects. This does not change shadow maps,
+SSAO or SSR on non-RT devices. When camera transparency uses rays, excluded
+translucent meshes draw as a raster layer after the ray composite with opaque
+depth testing. They do not interleave by depth with traced transparent layers.
+Keep ray visibility on when that ordering matters.
+
+D3D12 reports `RayInstanceCount` (including cached entries) and
+`RaySurfaceUploadBytes` in the enabled GPU profiler. Changing membership can
+rebuild the TLAS once. Recycling excluded effects with an otherwise unchanged
+ray scene should leave the count stable and upload zero ray surface bytes.
+Direct draws, material uploads and raster vertex processing still cost work.
+
 ### Projected decals
 
 `ProjectedDecalComponent` applies unlit color from a world-space projection
@@ -173,6 +199,21 @@ outside the camera viewport. Nearer opaque geometry terminates the ray before
 it reaches a decal receiver. The ray path uses the shared color texture atlas
 for masks and texture colors. Shadow, AO and secondary reflection hit shading
 use the underlying receiver surface.
+
+Keep the same immutable `ColorTexture` when toggling a projector with
+`SetEnabled`. Supply a new image object to replace its pixels, even for the
+same asset GUID. The renderer holds weak image identities. Only active
+projections enter the hit table, so a cached mask cannot keep a decal visible.
+
+The packed RGBA8 atlas reserves about one eighth of its rows for additions
+(at least one row when possible, up to 1 MiB and the device limit).
+A miss appends all new images in one rectangular update of unused rows.
+This preserves offsets and pixels referenced by earlier draws. Running out
+of rows, retaining over 2 MiB beyond the active payload (including padding
+and slack), or retaining over 256 inactive images triggers a fresh dense
+pack of the current set. Admission still uses the full device limit.
+These bounds apply when preparing the current atlas. Previously recorded
+frames may retain older GPU textures until their commands complete.
 
 D3D12 can reuse the static vertex rows while projectors move and the table layout
 stays stable. Changing the number of active projections can change the layout.
@@ -440,15 +481,21 @@ float3 Offset(float2 uv, MaterialParameters material)
   displaced geometry. A pose or property change reruns the compute pass and
   updates the BLAS in place when the backend supports the existing geometry
   update path. Entries that change mesh or shader build new geometry.
-- D3D12 retains the previous target's ray surface buffer after its submission
-  fence. Headers and overlay records form a mutable prefix, followed by shared
-  immutable normal and UV arrays and a GPU-generated normal tail. Identical
-  instances skip ray scene work. Changed poses, transforms or shading can refresh
-  the prefix and GPU normals in place. The TLAS still rebuilds for a changed
-  scene. A different ordered geometry list, immutable array identity, skin vertex
-  count or overlay count forces a full upload in that frame. The geometry
-  identity check also protects the sharing pattern of GPU normal destinations.
-  Other backends continue to request the full table.
+- Each D3D12 target owns a ray surface buffer and a layout advanced at
+  submission. The ordered direct queue transitions the shared table from shader
+  reads to copy destination and back. Slots retain superseded allocations. Headers, overlays and decals occupy a contiguous prefix.
+  The target retains one range per immutable normal or UV array and one per
+  GPU normal stream, keyed by geometry. Reordering instances preserves offsets.
+  New streams reuse gaps left by retired streams. Prefix growth beyond reserved
+  space can displace overlapping streams. A moved GPU stream requires a full
+  device copy before revision-based partial updates can resume. Identical
+  scenes skip scene work. Changed scenes still rebuild the TLAS.
+- New allocations reserve 25% extra rows (at least 256 when space permits),
+  including prefix slack, within the 24-bit row limit. A fresh target, an empty
+  ray scene followed by new instances, capacity growth or fragmented free
+  space can require a full upload. An empty scene drops the cache. Other
+  backends keep the dense table. Any future overlapping submissions must
+  retain each layout with its buffer until its last reader finishes.
 - Camera transparency keeps all world translucent layers together. When ray
   tracing or the compute stage is unavailable, a deformation pipeline cannot
   be created, or a translucent transform is singular, the entire world
@@ -806,9 +853,15 @@ reference without publishing unsubmitted work.
   starts at target preparation and ends at command-list close. It includes
   ray table construction and upload (allocation, mapped writes and GPU copy
   recording). `RaySurfaceUploadBytes` counts CPU-written table bytes, excluding
-  GPU-generated normals and the separate material property buffer. Submit
+  GPU-generated normals and the separate material property buffer.
+  `RaySurfaceStaticUploadBytes` is the immutable subset. On each table update,
+  `RaySurfaceCapacityRows` reports allocated float4 rows and `SurfaceRebuild`
+  reports NotRequired, Initial, Capacity or Fragmentation. Count full rebuilds by
+  reason. Frames that skip table work report zero bytes and zero capacity. Submit
   measures ExecuteCommandLists. Present covers the window call only. Fence
-  wait includes signal and device status checks, plus diagnostics in Debug.
+  wait measures backpressure on the slot or submission limit, a resize drain,
+  or synchronous readback. A window sample reports the wait to prepare or
+  submit that frame, even when the waited fence belongs to an older frame.
   CPU image unpacking after the fence is outside these intervals. Other
   backends leave these additional timing slots empty.
 - Vulkan checks the selected queue family's timestamp valid bits and the physical
@@ -825,14 +878,85 @@ reference without publishing unsubmitted work.
   remains available independently of stage-counter support.
 
 Profiling adds query and readback work but no additional GPU fence wait, queue-idle
-wait or timing-specific pipeline barrier. The existing synchronous target waits
-remain unchanged. The offscreen editor reflection probe verifies finite results
+wait or timing-specific pipeline barrier. ReadPixels remains synchronous. The offscreen editor reflection probe verifies finite results
 for executed passes, missing entries for skipped ray work and profiling-window
 capture enable/disable, reusing its normal rendering frames.
 
 References: [D3D12 timing](https://learn.microsoft.com/en-us/windows/win32/direct3d12/timing),
 [Vulkan timestamp queries](https://docs.vulkan.org/spec/latest/chapters/queries.html#queries-timestamps),
 [Metal counter sampling](https://developer.apple.com/documentation/metal/sampling-gpu-data-into-counter-sample-buffers).
+
+#### Correlating CPU preparation with a D3D12 submission
+
+Use one profiler per target. In a synchronous capture the caller can join its own
+tick number to the newly published sample immediately after rendering.
+
+```cpp
+const auto profiler = renderer.GetGpuProfiler();
+profiler->SetEnabled(true); // Once at the start of the capture.
+const auto previous = profiler->Read().SampleNumber;
+auto pixels = renderer.RenderOffscreen(frame);
+const auto sample = profiler->Read();
+if (sample.SampleNumber != previous && sample.Preparation && sample.PixelReadback)
+{
+    const auto id = sample.FrameId;
+    const auto& prep = *sample.Preparation;
+    // Log the application tick with id, prep.RecordFrameMs, prep.MeshMisses,
+    // sample.PixelReadback->TotalMs and sample.CpuMilliseconds.
+}
+```
+
+`FrameId` is the target's submission number. Do not equate it with a simulation
+tick. A window publishes asynchronously and Read returns only the latest completed
+sample. A poll can miss submissions. Use the timeline markers for correlation.
+Preparation runs on the recording thread (the desktop render worker or the
+synchronous caller). Measurements are elapsed milliseconds, including scheduling
+and driver time. Missing optionals indicate unsupported or skipped work. A
+measured zero is valid. Counts and byte totals are per recording, including all
+views. Vulkan and Metal leave these additional fields empty.
+
+- `Preparation.RecordFrameMs` covers WindowRenderer recording. It contains
+  `CacheCleanupMs` (expired mesh, surface and texture entries), `MeshRecordMs`
+  (StaticMeshRenderer recording), and other work including postprocessing and Slate.
+  Hits and misses count geometry lookups, possibly multiple per instance.
+  Evictions count expired geometry entries.
+- `MeshMissMs` includes bounds, UVs and triangle or corner expansion
+  (`VertexExpansionMs`), base pipeline creation and insertion. `VertexUpdateMs`
+  covers changed page selection and packing of full or partial dynamic updates.
+  `DrawCommandsMs` covers command recording after instance preparation, including
+  view culling, lighting, decals and transparency. These scopes can nest.
+- `PipelineCreateMs` accumulates RhiPipeline initialization across the whole
+  recording. It includes graphics and deformation compute PSO calls and geometry
+  buffer creation. `BuffersCreated` and `BufferBytes` count vertex and skinning
+  resources at their requested widths, including associated normal/link storage.
+  `PipelineReleaseMs` covers pipeline state destruction during recording, including
+  BufferReleaseMs for geometry buffer references. BufferReferencesReleased
+  counts references, so shared resources can outlive a release.
+  `RayColorAtlasMs` covers appending rows or rebuilding the ray color atlas,
+  including the synchronous upload. `RayColorAtlasBytes` counts only the
+  uploaded atlas rows including padding and any newly allocated spare rows.
+  A fully resident set skips this work (zero bytes and no atlas interval).
+  The raster decal texture is a separate upload on first use.
+  `TextureUploadMs` includes the synchronous fence wait (`UploadWaitMs`).
+  D3D12 waits for completion directly and polls only if wait registration fails.
+  Texture bytes count source pixels. Driver-internal waits are charged to their
+  enclosing calls. These counters exclude allocations during backend encoding.
+- RayCacheReplaceMs covers replacing the ray scene after ExecuteCommandLists,
+  which can release old geometry still referenced after cache cleanup.
+  `SlotReleaseMs` measures dropping the submission's retained references after
+  its fence. For windows that work runs during a later retirement pass and can
+  overlap another sample's CPU intervals. `PixelReadback` applies only to
+  offscreen targets. Its TotalMs includes output allocation, mapping, CopyMs
+  (row copies) and unmapping. Bytes counts tightly packed RGBA8. The GPU copy
+  and CPU fence wait precede this interval.
+
+For synchronous offscreen captures subtract RecordFrameMs, Encode, Submit,
+FenceWait, RayCacheReplaceMs (when present), SlotReleaseMs and pixel TotalMs once each from wall time. Remaining
+time includes frame setup and clearing, clock calibration, query publication and
+unscoped submission bookkeeping. Do not subtract nested intervals or GPU time.
+Disabled captures retain fixed-size storage, flag and thread-local pointer checks.
+The preparation and pixel timers take no clock readings or heap allocations when
+disabled. No extra GPU synchronization is required.
 
 ### Shadow quality
 
@@ -1547,13 +1671,19 @@ The owner creates and destroys the native window and initializes the renderer be
 
 Engine begins the frame with a black clear, records the active 3D views and Slate commands, and presents once. A clear-only frame records no draws. The explicit Metal swapchain smoke probe supplies its own clear colors for initial presentation, resize and restore.
 
-D3d12Rhi creates a two-buffer RGBA8 flip-discard DXGI swapchain, an RTV heap, one direct command allocator/list, and a fence/event. It transitions PRESENT -> RENDER_TARGET, clears the current backbuffer, binds the graphics pipeline/vertex buffer and records DrawInstanced when requested, then transitions back to PRESENT and calls Present with sync interval zero. Feature-detected ALLOW_TEARING flags are matched across creation, resize and presentation; unsupported systems retain zero flags. Fence waits serialize the one reusable command list and protect ResizeBuffers and teardown; this favors a simple correctness baseline over frames in flight. Device status and HRESULT failures are reported. Frame fence waits have a ten-second timeout; pipeline destruction waits for its queue fence. Minimized zero extents do not submit or resize.
+D3d12Rhi uses a two-buffer RGBA8 flip-discard DXGI swapchain with sync interval zero and matching feature-detected ALLOW_TEARING flags. The DXGI backbuffer index selects the presentation target independently of the CPU recording slot.
+
+- There is one waiting packet across windows, one active worker and up to two submitted frames per window. Windows checks for a full queue before polling input when a render is active. The owner can still submit to an empty queue immediately. A pending packet is never evidence of GPU completion.
+- Each target rotates two slots. A separate submission limit of two caps GPU lead. Submission N uses slot (N-1) modulo slot count. Poll completed fence values in order. Only a busy slot, the submission limit, synchronous readback, resize or teardown requires waiting for a target fence. A minimized window submits nothing. Resize drains that target before replacing attachments. An idle target can hold completed resources and samples until the next submission or shutdown.
+- Each slot owns a direct allocator/list, shader-visible descriptor heaps, material and palette uploads, timestamps and readback. It pins the pipelines, textures, ray scene, replaced outputs, staging and scratch used by its commands. CPU draw constants and source arrays can expire after encoding. Present returns without a GPU completion guarantee. A failed fence signal prevents reuse.
+- The single direct queue orders transitions for shared GPU-only images, deformed vertices and ray surface buffers. In-place BLAS refits use UAV barriers for previous readers and scratch reuse. Dynamic upload and skin revisions, ray geometry and cached tables describe the most recent submitted state. Only the completed fence authorizes freeing resources. Synchronous texture uploads can still serialize a cache miss.
+- With profiling enabled, read `renderer.GetGpuProfiler()->Read()`. `SampleNumber` counts publications within a capture. `FrameId` identifies the original D3D12 target submission across captures. `QueueDepth` counts outstanding submissions including this one at execute. `WaitReason` and `WaitFence` identify backpressure. `Timeline` uses steady-clock nanoseconds. The main desktop loop stamps input capacity wait and simulation start, the worker stamps handoff and render start, and D3D12 stamps encode, execute and Present. GPU Total query endpoints are aligned using queue clock calibration. Zero indicates an unavailable marker. GPU end is not display scanout. Neither reading the profiler nor publishing completed slots waits for timing data.
 
 VulkanRhi creates an Xlib surface during device selection, then a swapchain using a supported presentation mode, command pool/buffer, acquire semaphore, submission fence, and one present-wait semaphore per swapchain image. It uses a Vulkan 1.1 render pass with a clear load operation, image views/framebuffers and vkCmdDraw when requested. Explicit transitions enter/leave COLOR_ATTACHMENT_OPTIMAL; the acquire wait and first transition both use COLOR_ATTACHMENT_OUTPUT. Framebuffers, views and the render pass are recreated together. Pipelines are prepared on demand against the current surface format and reused across compatible resize operations. Graphics and presentation use the same validated queue family. Per-image present semaphores are reused through reacquisition, not merely through the submission fence. Supported surface extent, format, image count, alpha mode and usage are queried. Resize, VK_ERROR_OUT_OF_DATE_KHR and VK_SUBOPTIMAL_KHR trigger recreation; zero extents defer it. Device-idle waits protect recreation/teardown. Surface/device loss is an explicit failure; recovery is future work.
 
 SkyRenderer draws a screen-space triangle clipped to the active view. Its vertex shader uses the camera rotation and projection scale to reconstruct world-space ray directions. The fragment shader shades the horizon, sky gradient, and sun. Camera translation leaves the sky unchanged. The renderer owns its pipeline. HLSL and Metal share the color calculation. The default sky uses the same directional light as the opaque mesh pass. The sun disc and glow follow the direction toward the light source, while color and intensity tint the sky contribution. As the sun approaches the horizon the sky shifts through a warm sunset. Lowering the sun further fades to a dark blue sky with world-space stars. With no light or zero intensity the dim sky gradient remains. This procedural backdrop uses no texture and leaves mesh ambient lighting unchanged. GroundGridRenderer shares the sky's view-ray setup. It also passes the camera position and shades ray intersections with the world XZ plane. The grid has 1-unit minor lines, 10-unit major lines, colored axes, and an origin marker. Derivative-based coverage and distance fade soften distant lines. Only the Scene View asks Engine to record this pass.
 
-Continuous rendering has no engine sleep or fixed FPS ceiling. D3D12 presents with sync interval zero and matching feature-detected ALLOW_TEARING flags on creation, resize and presentation, disabling explicit VSync; compositor/driver/display policies and the bootstrap single-allocator GPU fence can still limit throughput. Vulkan now queries surface present modes on every swapchain recreation and prefers IMMEDIATE, then MAILBOX, then FIFO; Metal sets CAMetalLayer.displaySyncEnabled to NO. Unsupported modes are never forced, and compositor/drawable availability can still limit throughput. See [FrameThroughput.md](FrameThroughput.md) for the measured Windows sleep/VSync comparison. Zero drawable extent switches to OS event wait; resumed frames reset the simulation timer so suspended wall time is excluded. Pending events return immediately from WaitForEvents. A general scheduler remains future work. Win32 background erasure is suppressed so GDI cannot paint over the swapchain.
+Continuous rendering has no engine sleep or fixed FPS ceiling. D3D12 presents with sync interval zero and matching feature-detected ALLOW_TEARING flags on creation, resize and presentation, disabling explicit VSync; compositor/driver/display policies and the bounded GPU queue can still limit throughput. Vulkan now queries surface present modes on every swapchain recreation and prefers IMMEDIATE, then MAILBOX, then FIFO; Metal sets CAMetalLayer.displaySyncEnabled to NO. Unsupported modes are never forced, and compositor/drawable availability can still limit throughput. See [FrameThroughput.md](FrameThroughput.md) for the measured Windows sleep/VSync comparison. Zero drawable extent switches to OS event wait; resumed frames reset the simulation timer so suspended wall time is excluded. Pending events return immediately from WaitForEvents. A general scheduler remains future work. Win32 background erasure is suppressed so GDI cannot paint over the swapchain.
 
 Before FPS-cap removal, validation on 2026-11-21 covered Windows Debug D3D12 and WSL Linux Debug software Vulkan black-clear/triangle/numeric-FPS probes, three resizes, suspend/restore, camera movement, paced CPU use and clean close. Current uncapped validation is recorded in FrameThroughput.md. Editing projects were regenerated. The macOS probe expectations were updated to the same scene, but this cleanup was not run on macOS.
 

@@ -4,6 +4,7 @@
 #include "GroundGridRenderer.h"
 #include "PostProcessRenderer.h"
 #include "RenderContext.h"
+#include "RhiGpuProfiler.h"
 #include "SkyRenderer.h"
 #include "SlateRhiRenderer.h"
 #include "StaticMeshRenderer.h"
@@ -24,6 +25,7 @@ namespace libe
         RenderSettings Settings;
         float DeltaTime = 0.0f;
         std::vector<ProjectedDecal> Decals = {};
+        RhiFrameTimeline Timeline = {};
     };
 
     // Capture on the scene and widget owner thread. Views and draw lists are copied.

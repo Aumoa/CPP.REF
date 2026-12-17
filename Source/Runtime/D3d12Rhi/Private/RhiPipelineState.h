@@ -43,33 +43,6 @@ namespace libe
     struct RhiPipeline::State
     {
         std::shared_ptr<RhiDevice::State> Device;
-        ComPtr<ID3D12Fence> Fence;
-        HANDLE Event = nullptr;
-
-        ~State() noexcept
-        {
-            if (Fence && Event != nullptr && Device && Device->GraphicsQueue &&
-                SUCCEEDED(Device->GraphicsQueue->Signal(Fence.Get(), 1)))
-            {
-                if (SUCCEEDED(Fence->SetEventOnCompletion(1, Event)))
-                {
-                    WaitForSingleObject(Event, INFINITE);
-                }
-                else
-                {
-                    while (Fence->GetCompletedValue() < 1)
-                    {
-                        Sleep(1);
-                    }
-                }
-            }
-            if (Event != nullptr)
-            {
-                CloseHandle(Event);
-            }
-        }
-
-        void InitializeFence();
         void InitializeRayDispatch(std::span<const std::byte> library, std::string_view entryPoint);
         void InitializeSkinning(const RhiSkinningDesc& desc);
         void InitializeDeformation(std::span<const std::byte> shader);
@@ -86,7 +59,6 @@ namespace libe
         ComPtr<ID3D12PipelineState> DeformationPipeline;
         ComPtr<ID3D12Resource> SkinVertices;
         ComPtr<ID3D12Resource> SkinSourceUpload;
-        ComPtr<ID3D12Resource> SkinPalette;
         uint64_t SkinRevision = 0;
         ComPtr<ID3D12Resource> RayGeometry;
         ComPtr<ID3D12Resource> RayUpdateScratch;
