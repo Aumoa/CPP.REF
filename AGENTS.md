@@ -5,6 +5,11 @@
 - libeEngine is a new C++ engine project that uses `C:\Workspace\CPP.REF` as a reference.
 - Reference code should be adapted to the conventions below when introduced into this project.
 
+## Design for Reuse
+
+- Before implementing a feature, consider the current requirement and plausible follow-up use cases. Review existing APIs and contracts, and keep caller-specific policy outside shared engine behavior so later callers can reuse the implementation.
+- Implement the scope needed today and check what the next use case would require from existing callers, public APIs, and persisted data. Weigh the cost of those changes against the complexity of providing an extension point now.
+
 ## Work Tracking
 
 - Track engine work in the Kaneo `libegames` workspace, in the `libeEngine` project (`LIB`). Search for an existing issue before starting work and create one if needed. Record scope, acceptance criteria, status, decisions, verification, and the resulting commits in the issue.
