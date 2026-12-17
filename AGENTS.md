@@ -9,6 +9,7 @@
 
 - Before implementing a feature, consider the current requirement and plausible follow-up use cases. Review existing APIs and contracts, and keep caller-specific policy outside shared engine behavior so later callers can reuse the implementation.
 - Implement the scope needed today and check what the next use case would require from existing callers, public APIs, and persisted data. Weigh the cost of those changes against the complexity of providing an extension point now.
+- When designing a feature or evaluating a request, review how Unity and Unreal Engine commonly solve the same problem, including which responsibilities belong to engine APIs, application code, and assets. Adopt patterns that fit libeEngine's existing contracts and the intended usage.
 
 ## Work Tracking
 
@@ -18,6 +19,7 @@
 - Use To Do, In Progress, In Review, and Done. Mark blocked issues with the `Blocked` label, record what will unblock them, and add a Blocks relation when the prerequisite has its own issue. Remove the label when the issue can resume.
 - Use parent tasks and subtasks for work with a shared deliverable. Apply the `Epic` label to a parent when the work spans several independently deliverable tasks. Use a sprint label such as `Sprint 2026-12-14` only for work selected for that iteration.
 - For requests from downstream projects, record the use case, proposed public API, constraints, and acceptance criteria in the engine issue. Link any downstream integration issue and record the supported API, validation, commit or version, and adoption notes for the requester. Track downstream implementation in its owning project.
+- When evaluating a feature request, record the relevant Unity and Unreal Engine examples and what existing libeEngine APIs and asset workflows already support. Use that comparison to decide whether shared engine support is needed, and record the reasoning and scope in the issue.
 
 ## Commit Messages
 
