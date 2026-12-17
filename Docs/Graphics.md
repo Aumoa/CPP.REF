@@ -938,6 +938,7 @@ views. Vulkan and Metal leave these additional fields empty.
   A fully resident set skips this work (zero bytes and no atlas interval).
   The raster decal texture is a separate upload on first use.
   `TextureUploadMs` includes the synchronous fence wait (`UploadWaitMs`).
+  D3D12 waits for completion directly and polls only if wait registration fails.
   Texture bytes count source pixels. Driver-internal waits are charged to their
   enclosing calls. These counters exclude allocations during backend encoding.
 - RayCacheReplaceMs covers replacing the ray scene after ExecuteCommandLists,
