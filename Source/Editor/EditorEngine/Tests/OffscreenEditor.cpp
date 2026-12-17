@@ -5217,6 +5217,12 @@ namespace
             profiler->SetEnabled(false);
             if (PLATFORM_WINDOWS)
             {
+                Require(initial.FrameId != 0 && moving.FrameId == initial.FrameId + 1 &&
+                    paused.FrameId == moving.FrameId + 1 && moving.WaitReason == RhiFenceWait::Readback &&
+                    moving.WaitFence == moving.FrameId && moving.QueueDepth == 1 &&
+                    moving.Timeline.EncodeStart > 0 && moving.Timeline.EncodeStart <= moving.Timeline.SubmitStart &&
+                    moving.Timeline.SubmitStart <= moving.Timeline.SubmitEnd && moving.Timeline.PresentEnd == 0,
+                    "Offscreen timings must describe the exact synchronous submission and its fence.");
                 Require(initial.SampleNumber > 0 && moving.SampleNumber > initial.SampleNumber &&
                     paused.SampleNumber > moving.SampleNumber &&
                     // The previous frame already used mappedQuad. Adding a second

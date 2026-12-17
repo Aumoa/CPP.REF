@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -63,6 +64,39 @@ namespace libe
         Fragmentation,
     };
 
+    // Steady-clock timestamps in nanoseconds. Zero denotes an unavailable marker.
+    struct RhiFrameTimeline
+    {
+        static int64_t Now() noexcept
+        {
+            return std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
+
+        int64_t InputWaitStart = 0;
+        int64_t InputWaitEnd = 0;
+        int64_t GameStart = 0;
+        int64_t HandoffStart = 0;
+        int64_t HandoffEnd = 0;
+        int64_t RenderStart = 0;
+        int64_t EncodeStart = 0;
+        int64_t SubmitStart = 0;
+        int64_t SubmitEnd = 0;
+        int64_t PresentStart = 0;
+        int64_t PresentEnd = 0;
+        int64_t GpuStart = 0;
+        int64_t GpuEnd = 0;
+    };
+
+    enum class RhiFenceWait
+    {
+        NotRequired,
+        SlotReuse,
+        QueueLimit,
+        Resize,
+        Readback,
+    };
+
     struct RhiGpuTimings
     {
         bool IsSupported = true; // Per-pass counters; a backend may still provide Total without them.
@@ -84,6 +118,11 @@ namespace libe
         uint32_t DynamicMeshComputeEdits = 0;
         uint32_t DynamicMeshBlasBuilds = 0;
         uint32_t DynamicMeshBlasRefits = 0;
+        uint64_t FrameId = 0; // Per target, independent of profiler enablement.
+        uint64_t WaitFence = 0;
+        uint32_t QueueDepth = 0; // Unretired submissions including this frame at execute.
+        RhiFenceWait WaitReason = RhiFenceWait::NotRequired;
+        RhiFrameTimeline Timeline = {};
     };
 
     // Native telemetry shared by the render worker and the editor owner thread.
@@ -97,6 +136,7 @@ namespace libe
         void Publish(RhiGpuTimings timings);
 
     private:
+        int64_t m_enabledSince = 0;
         std::atomic<bool> m_enabled = false;
         mutable std::mutex m_mutex;
         RhiGpuTimings m_latest;

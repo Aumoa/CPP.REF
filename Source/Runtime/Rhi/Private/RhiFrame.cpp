@@ -449,10 +449,11 @@ namespace libe
         m_framePasses.PostProcess.assign(passes.begin(), passes.end());
     }
 
-    void RhiFrame::SetGpuProfiler(const std::shared_ptr<RhiGpuProfiler>& profiler)
+    void RhiFrame::SetGpuProfiler(const std::shared_ptr<RhiGpuProfiler>& profiler, RhiFrameTimeline timeline)
     {
         check(m_recording);
         m_framePasses.Profiler = profiler;
+        m_framePasses.Timeline = timeline;
     }
 
     void RhiFrame::EndRecording()

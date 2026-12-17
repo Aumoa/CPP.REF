@@ -24,16 +24,6 @@ namespace libe
         }
     }
 
-    void RhiPipeline::State::InitializeFence()
-    {
-        Check(Device->Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence)), "Create pipeline fence");
-        Event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        if (Event == nullptr)
-        {
-            throw std::runtime_error("Cannot create pipeline fence event.");
-        }
-    }
-
     void RhiPipeline::State::InitializeRayDispatch(std::span<const std::byte> library, std::string_view entryPoint)
     {
         const D3D12_DESCRIPTOR_RANGE ranges[]
@@ -244,7 +234,6 @@ namespace libe
             auto result = std::make_unique<State>();
             result->Device = device.m_state;
             result->InitializeRayDispatch(desc.RayTracingLibrary, desc.RayEntryPoint);
-            result->InitializeFence();
             SetDrawContract(device, desc);
             m_state = std::move(result);
             return;
@@ -478,7 +467,6 @@ namespace libe
 
         auto result = std::make_unique<State>();
         result->Device = device.m_state;
-        result->InitializeFence();
         result->RootSignature = std::move(root);
         result->MaterialRootIndex = usesMaterials ? baseParameterCount : UINT_MAX;
         result->Pipeline = std::move(pipeline);
@@ -615,8 +603,6 @@ namespace libe
         SkinVertices = createBuffer(skin.Vertices.size_bytes(), D3D12_HEAP_TYPE_DEFAULT,
             D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_FLAG_NONE);
         SkinSourceUpload = createBuffer(skin.Vertices.size_bytes(), D3D12_HEAP_TYPE_UPLOAD,
-            D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_RESOURCE_FLAG_NONE);
-        SkinPalette = createBuffer(skin.PaletteBytes, D3D12_HEAP_TYPE_UPLOAD,
             D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_RESOURCE_FLAG_NONE);
         VertexBuffer = createBuffer(skin.Vertices.size() * (sizeof(RhiVertex) + sizeof(RhiRaySurfaceRow)),
             D3D12_HEAP_TYPE_DEFAULT, d3d12::kSkinnedVertexReadState, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);

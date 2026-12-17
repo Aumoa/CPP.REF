@@ -103,13 +103,9 @@ namespace libe
         ComPtr<ID3D12DescriptorHeap> DsvHeap;
         ComPtr<ID3D12Resource> Depth;
         ComPtr<ID3D12Resource> DepthMap;
-        ComPtr<ID3D12Resource> SurfaceMaterials;
         ComPtr<ID3D12DescriptorHeap> DepthMapDsv;
         ComPtr<ID3D12Resource> GBuffer;
         ComPtr<ID3D12DescriptorHeap> GBufferRtv;
-        ComPtr<ID3D12DescriptorHeap> GBufferSrv;
-        ComPtr<ID3D12DescriptorHeap> TexturedSceneSrv;
-        UINT TexturedSceneSrvCapacity = 0;
         UINT TexturedSceneSrvOffset = 0;
         std::array<ComPtr<ID3D12Resource>, kLightingEffectCount> EffectOutputs;
         std::array<bool, kLightingEffectCount> DispatchOutputs
@@ -123,17 +119,60 @@ namespace libe
             std::vector<RhiRayInstance> Instances;
         };
         std::shared_ptr<RayScene> RayCache;
+
+        // Only CPU-written or replaced resources need separate storage. All GPU-only
+        // writes run in order on the same direct queue, including in-place refits.
+        struct FrameSlot
+        {
+            ComPtr<ID3D12Resource> SurfaceMaterials;
+            ComPtr<ID3D12DescriptorHeap> GBufferSrv;
+            ComPtr<ID3D12DescriptorHeap> TexturedSceneSrv;
+            UINT TexturedSceneSrvCapacity = 0;
+            ComPtr<ID3D12CommandAllocator> Allocator;
+            ComPtr<ID3D12GraphicsCommandList> Commands;
+            D3d12GpuTimer GpuTimer;
+            ComPtr<ID3D12Resource> Palettes;
+            std::vector<ComPtr<ID3D12Resource>> Temporary;
+            std::vector<std::shared_ptr<const void>> Owners;
+            std::shared_ptr<RayScene> Rays;
+
+            void Retain(const RhiDrawCommand& draw)
+            {
+                Owners.push_back(draw.Pipeline);
+                if (draw.Texture)
+                {
+                    Owners.push_back(draw.Texture);
+                }
+                if (draw.RayTransparency)
+                {
+                    Owners.push_back(draw.RayTransparency);
+                }
+            }
+
+            void Release()
+            {
+                Temporary.clear();
+                Owners.clear();
+                Rays.reset();
+            }
+        };
+
+        static constexpr uint32_t kFrameSlots = 2;
+        static constexpr uint32_t kSubmissionLimit = 2;
+        static_assert(kSubmissionLimit > 0 && kSubmissionLimit <= kFrameSlots);
+        std::vector<FrameSlot> Slots;
+        FrameSlot* Active = nullptr;
+        uint64_t Retired = 0;
+        bool SignalPending = false;
+
         ComPtr<ID3D12Resource> OffscreenColor;
         ComPtr<ID3D12Resource> Readback;
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT ReadbackLayout;
         UINT64 ReadbackSize = 0;
         std::array<ComPtr<ID3D12Resource>, 2> Buffers;
-        ComPtr<ID3D12CommandAllocator> Allocator;
-        ComPtr<ID3D12GraphicsCommandList> Commands;
         ComPtr<ID3D12Fence> Fence;
         HANDLE Event = nullptr;
         uint64_t FenceValue = 0;
-        D3d12GpuTimer GpuTimer;
         uint32_t Width = 0;
         uint32_t Height = 0;
         UINT RtvStride = 0;
@@ -148,8 +187,10 @@ namespace libe
         void Submit(uint32_t width, uint32_t height, const std::array<float, 4>& color,
             std::span<const RhiDrawCommand> commands, const RhiFramePasses& scene);
         void CreateDepthMap();
+        void BindDepthMap();
         void RecordDepthMap(const RhiDepthMapPass& pass);
         void CreateGBuffer();
+        void PrepareDescriptors();
         ComPtr<ID3D12Resource> CreateSampledColor(DXGI_FORMAT format, D3D12_RESOURCE_FLAGS flags,
             const D3D12_CLEAR_VALUE* clear = nullptr);
         D3D12_CPU_DESCRIPTOR_HANDLE GetFrameDescriptor(UINT index) const;
@@ -174,19 +215,21 @@ namespace libe
             std::vector<ComPtr<ID3D12Resource>>& temporary);
         std::vector<uint8_t> ReadPixels();
 
-        void WaitIdle()
+        void WaitUntil(uint64_t value)
         {
-            const auto value = ++FenceValue;
-            Check(Device->GraphicsQueue->Signal(Fence.Get(), value), "Signal frame fence");
             if (Fence->GetCompletedValue() < value)
             {
                 Check(Fence->SetEventOnCompletion(value, Event), "SetEventOnCompletion");
-                if (WaitForSingleObject(Event, 10000) != WAIT_OBJECT_0)
+                if (WaitForSingleObject(Event, 10000) != WAIT_OBJECT_0 || Fence->GetCompletedValue() < value)
                 {
                     throw std::runtime_error("Timed out waiting for Direct3D 12 frame work.");
                 }
             }
+        }
 
+        void RetireCompleted()
+        {
+            const auto completed = Fence->GetCompletedValue();
             Check(Device->Device->GetDeviceRemovedReason(), "Direct3D 12 device status");
 #if LIBE_BUILD_DEBUG
             ComPtr<ID3D12InfoQueue> diagnostics;
@@ -216,6 +259,13 @@ namespace libe
                 }
             }
 #endif
+            while (Retired < FenceValue && Retired < completed)
+            {
+                auto& slot = Slots[Retired % Slots.size()];
+                slot.GpuTimer.Publish();
+                slot.Release();
+                ++Retired;
+            }
         }
 
         ~D3d12FrameTarget() noexcept
@@ -224,11 +274,26 @@ namespace libe
             {
                 try
                 {
-                    WaitIdle();
+                    // A failed Signal after Execute cannot roll the queue back.
+                    if (SignalPending)
+                    {
+                        Check(Device->GraphicsQueue->Signal(Fence.Get(), FenceValue), "Retry frame signal");
+                    }
+                    WaitUntil(FenceValue);
+                    RetireCompleted();
                 }
                 catch (...)
                 {
-                    // Device-loss diagnostics are reported by the throwing submission operation.
+                    // Never release live GPU storage on a timeout. Device loss
+                    // reports UINT64_MAX and does not require a successful signal.
+                    while (Fence->GetCompletedValue() < FenceValue)
+                    {
+                        if (SignalPending && SUCCEEDED(Device->GraphicsQueue->Signal(Fence.Get(), FenceValue)))
+                        {
+                            SignalPending = false;
+                        }
+                        Sleep(1);
+                    }
                 }
             }
 
@@ -352,7 +417,7 @@ namespace libe
 
         void Resize(uint32_t width, uint32_t height, const std::array<float, 4>& color)
         {
-            WaitIdle();
+            check(Retired == FenceValue);
             DepthMap.Reset();
             GBuffer.Reset();
             for (auto& output : EffectOutputs)
@@ -418,10 +483,15 @@ namespace libe
         }
 
         auto* native = Device->Device.Get();
-        Check(native->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&Allocator)), "CreateCommandAllocator");
-        Check(native->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, Allocator.Get(),
-            nullptr, IID_PPV_ARGS(&Commands)), "CreateCommandList");
-        Check(Commands->Close(), "Close initial command list");
+        Slots.resize(IsOffscreen() ? 1 : kFrameSlots);
+        for (auto& slot : Slots)
+        {
+            Check(native->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                IID_PPV_ARGS(&slot.Allocator)), "CreateCommandAllocator");
+            Check(native->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, slot.Allocator.Get(),
+                nullptr, IID_PPV_ARGS(&slot.Commands)), "CreateCommandList");
+            Check(slot.Commands->Close(), "Close initial command list");
+        }
         Check(native->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence)), "CreateFence");
         Event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (Event == nullptr)
@@ -522,6 +592,11 @@ namespace libe
                 .MipSlice = 0,
             },
         };
+        native->CreateDepthStencilView(DepthMap.Get(), &dsv, DepthMapDsv->GetCPUDescriptorHandleForHeapStart());
+    }
+
+    void D3d12FrameTarget::BindDepthMap()
+    {
         const D3D12_SHADER_RESOURCE_VIEW_DESC srv
         {
             .Format = DXGI_FORMAT_R32_FLOAT,
@@ -532,24 +607,23 @@ namespace libe
                 .MipLevels = 1,
             },
         };
-        native->CreateDepthStencilView(DepthMap.Get(), &dsv, DepthMapDsv->GetCPUDescriptorHandleForHeapStart());
-        native->CreateShaderResourceView(DepthMap.Get(), &srv, GetFrameDescriptor(d3d12::kShadowMapSrv));
+        Device->Device->CreateShaderResourceView(DepthMap.Get(), &srv, GetFrameDescriptor(d3d12::kShadowMapSrv));
     }
 
     void D3d12FrameTarget::RecordDepthMap(const RhiDepthMapPass& pass)
     {
         auto barrier = Transition(DepthMap.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
             D3D12_RESOURCE_STATE_DEPTH_WRITE);
-        Commands->ResourceBarrier(1, &barrier);
+        Active->Commands->ResourceBarrier(1, &barrier);
         const auto depth = DepthMapDsv->GetCPUDescriptorHandleForHeapStart();
-        Commands->ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
-        Commands->OMSetRenderTargets(0, nullptr, FALSE, &depth);
+        Active->Commands->ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+        Active->Commands->OMSetRenderTargets(0, nullptr, FALSE, &depth);
         for (const auto& draw : pass.Commands)
         {
             EncodeDraw(draw);
         }
         std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
-        Commands->ResourceBarrier(1, &barrier);
+        Active->Commands->ResourceBarrier(1, &barrier);
     }
 
     void D3d12FrameTarget::CreateGBuffer()
@@ -560,16 +634,8 @@ namespace libe
             .Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
             .NumDescriptors = 1 + kLightingEffectCount,
         };
-        const D3D12_DESCRIPTOR_HEAP_DESC srv
-        {
-            .Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            .NumDescriptors = d3d12::kFrameDescriptorCount,
-            .Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
-        };
         Check(native->CreateDescriptorHeap(&rtv, IID_PPV_ARGS(GBufferRtv.ReleaseAndGetAddressOf())),
             "Create G-buffer RTV heap");
-        Check(native->CreateDescriptorHeap(&srv, IID_PPV_ARGS(GBufferSrv.ReleaseAndGetAddressOf())),
-            "Create G-buffer SRV heap");
         const D3D12_CLEAR_VALUE clear
         {
             .Format = DXGI_FORMAT_R32G32B32A32_FLOAT,
@@ -580,12 +646,28 @@ namespace libe
         };
         GBuffer = CreateSampledColor(clear.Format, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, &clear);
         native->CreateRenderTargetView(GBuffer.Get(), nullptr, GBufferRtv->GetCPUDescriptorHandleForHeapStart());
+    }
+
+    void D3d12FrameTarget::PrepareDescriptors()
+    {
+        auto* native = Device->Device.Get();
+        if (!Active->GBufferSrv)
+        {
+            const D3D12_DESCRIPTOR_HEAP_DESC srv
+            {
+                .Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                .NumDescriptors = d3d12::kFrameDescriptorCount,
+                .Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+            };
+            Check(native->CreateDescriptorHeap(&srv, IID_PPV_ARGS(Active->GBufferSrv.ReleaseAndGetAddressOf())),
+                "Create G-buffer SRV heap");
+        }
         native->CreateShaderResourceView(GBuffer.Get(), nullptr, GetFrameDescriptor(d3d12::kGeometrySrv));
     }
 
     D3D12_CPU_DESCRIPTOR_HANDLE D3d12FrameTarget::GetFrameDescriptor(UINT index) const
     {
-        auto handle = GBufferSrv->GetCPUDescriptorHandleForHeapStart();
+        auto handle = Active->GBufferSrv->GetCPUDescriptorHandleForHeapStart();
         handle.ptr += static_cast<SIZE_T>(index) * Device->Device->GetDescriptorHandleIncrementSize(
             D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         return handle;
@@ -593,7 +675,7 @@ namespace libe
 
     D3D12_GPU_DESCRIPTOR_HANDLE D3d12FrameTarget::GetFrameGpuDescriptor(UINT index) const
     {
-        auto handle = GBufferSrv->GetGPUDescriptorHandleForHeapStart();
+        auto handle = Active->GBufferSrv->GetGPUDescriptorHandleForHeapStart();
         handle.ptr += static_cast<UINT64>(index) * Device->Device->GetDescriptorHandleIncrementSize(
             D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         return handle;
@@ -601,15 +683,17 @@ namespace libe
 
     void D3d12FrameTarget::PrepareEffectTarget(std::size_t effect, bool dispatch)
     {
-        if (EffectOutputs[effect] && DispatchOutputs[effect] == dispatch)
-        {
-            return;
-        }
         auto* native = Device->Device.Get();
-        const auto format = dispatch ? DXGI_FORMAT_R32G32B32A32_FLOAT :
-            d3d12::LightingEffectFormat(static_cast<RhiLightingEffect>(effect + 1));
-        auto output = CreateSampledColor(format, dispatch ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS :
-            D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+        auto& output = EffectOutputs[effect];
+        if (!output || DispatchOutputs[effect] != dispatch)
+        {
+            const auto format = dispatch ? DXGI_FORMAT_R32G32B32A32_FLOAT :
+                d3d12::LightingEffectFormat(static_cast<RhiLightingEffect>(effect + 1));
+            output = CreateSampledColor(format, dispatch ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS :
+                D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+            DispatchOutputs[effect] = dispatch;
+        }
+        Active->Temporary.push_back(output);
         native->CreateShaderResourceView(output.Get(), nullptr, GetFrameDescriptor(d3d12::kEffectSrvs[effect]));
         if (dispatch)
         {
@@ -624,8 +708,6 @@ namespace libe
             native->CreateRenderTargetView(output.Get(), nullptr, target);
         }
         native->CreateShaderResourceView(GBuffer.Get(), nullptr, GetFrameDescriptor(d3d12::kGeometryWithVisibilitySrv));
-        EffectOutputs[effect] = std::move(output);
-        DispatchOutputs[effect] = dispatch;
     }
 
     void D3d12FrameTarget::RecordRayDispatch(std::span<const RhiDrawCommand> draws, const RayScene& rayScene)
@@ -633,7 +715,7 @@ namespace libe
         const auto effect = LightingEffectIndex(draws.front().Pipeline->m_lightingEffect);
 
         ComPtr<ID3D12GraphicsCommandList4> list;
-        Check(Commands.As(&list), "Get DXR command list");
+        Check(Active->Commands.As(&list), "Get DXR command list");
         std::array<D3D12_RESOURCE_BARRIER, 4> barrierStorage
         {
             Transition(GBuffer.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
@@ -659,11 +741,12 @@ namespace libe
 
         ID3D12DescriptorHeap* heaps[]
         {
-            GBufferSrv.Get(),
+            Active->GBufferSrv.Get(),
         };
         list->SetDescriptorHeaps(static_cast<UINT>(std::size(heaps)), heaps);
         for (const auto& draw : draws)
         {
+            Active->Retain(draw);
             const auto& pipeline = *draw.Pipeline->m_state;
             list->SetPipelineState1(pipeline.RayPipeline.Get());
             list->SetComputeRootSignature(pipeline.RootSignature.Get());
@@ -672,7 +755,7 @@ namespace libe
             list->SetComputeRootShaderResourceView(2, rayScene.Acceleration->GetGPUVirtualAddress());
             list->SetComputeRootShaderResourceView(3, rayScene.Surfaces->GetGPUVirtualAddress());
             list->SetComputeRootDescriptorTable(4, GetFrameGpuDescriptor(d3d12::kRayBaseColorSrv));
-            list->SetComputeRootShaderResourceView(5, SurfaceMaterials->GetGPUVirtualAddress());
+            list->SetComputeRootShaderResourceView(5, Active->SurfaceMaterials->GetGPUVirtualAddress());
 
             const auto table = pipeline.ShaderTable->GetGPUVirtualAddress();
             const D3D12_DISPATCH_RAYS_DESC dispatch
@@ -730,14 +813,14 @@ namespace libe
                 .StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET,
             },
         };
-        Commands->ResourceBarrier(1, &barrier);
-        Commands->OMSetRenderTargets(1, &target, FALSE, nullptr);
+        Active->Commands->ResourceBarrier(1, &barrier);
+        Active->Commands->OMSetRenderTargets(1, &target, FALSE, nullptr);
         for (const auto& draw : draws)
         {
             EncodeDraw(draw, rayScene);
         }
         std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
-        Commands->ResourceBarrier(1, &barrier);
+        Active->Commands->ResourceBarrier(1, &barrier);
     }
 
     void D3d12FrameTarget::RecordGeometry(std::span<const RhiDrawCommand> geometry)
@@ -753,22 +836,22 @@ namespace libe
                 .StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET,
             },
         };
-        Commands->ResourceBarrier(1, &barrier);
+        Active->Commands->ResourceBarrier(1, &barrier);
         const auto target = GBufferRtv->GetCPUDescriptorHandleForHeapStart();
         const auto depth = DsvHeap->GetCPUDescriptorHandleForHeapStart();
         constexpr float kEmptyPixel[]
         {
             0.0f, 0.0f, 0.0f, -1.0f,
         };
-        Commands->ClearRenderTargetView(target, kEmptyPixel, 0, nullptr);
-        Commands->ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
-        Commands->OMSetRenderTargets(1, &target, FALSE, &depth);
+        Active->Commands->ClearRenderTargetView(target, kEmptyPixel, 0, nullptr);
+        Active->Commands->ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+        Active->Commands->OMSetRenderTargets(1, &target, FALSE, &depth);
         for (const auto& draw : geometry)
         {
             EncodeDraw(draw);
         }
         std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
-        Commands->ResourceBarrier(1, &barrier);
+        Active->Commands->ResourceBarrier(1, &barrier);
     }
 
     ComPtr<ID3D12Resource> D3d12FrameTarget::BuildAcceleration(ID3D12GraphicsCommandList4* list,
@@ -786,6 +869,13 @@ namespace libe
         if (update)
         {
             inputs.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE;
+            // Prior dispatches read the BLAS and the prior refit wrote scratch.
+            const D3D12_RESOURCE_BARRIER reuse[]
+            {
+                UnorderedAccessBarrier(deformingMesh->RayGeometry.Get()),
+                UnorderedAccessBarrier(deformingMesh->RayUpdateScratch.Get()),
+            };
+            list->ResourceBarrier(2, reuse);
             result = deformingMesh->RayGeometry;
             scratch = deformingMesh->RayUpdateScratch->GetGPUVirtualAddress();
         }
@@ -845,7 +935,7 @@ namespace libe
         }
 
         ComPtr<ID3D12GraphicsCommandList4> list;
-        Check(Commands.As(&list), "Get DXR command list");
+        Check(Active->Commands.As(&list), "Get DXR command list");
         std::vector<D3D12_RAYTRACING_INSTANCE_DESC> nativeInstances(instances.size());
         std::vector<D3D12_RESOURCE_BARRIER> meshBarriers;
         for (std::size_t index = 0; index < instances.size(); ++index)
@@ -860,7 +950,7 @@ namespace libe
                 {
                     if (meshBarriers.empty())
                     {
-                        GpuTimer.Start(Commands.Get(), RhiGpuPass::BottomLevel);
+                        Active->GpuTimer.Start(Active->Commands.Get(), RhiGpuPass::BottomLevel);
                     }
                     const D3D12_RAYTRACING_GEOMETRY_DESC geometry
                     {
@@ -889,11 +979,11 @@ namespace libe
                     pending = BuildAcceleration(list.Get(), input, temporary, updatable ? &mesh : nullptr);
                     if (source.Geometry->m_dynamic)
                     {
-                        GpuTimer.RecordDynamicBlas(mesh.RayGeometry != nullptr);
+                        Active->GpuTimer.RecordDynamicBlas(mesh.RayGeometry != nullptr);
                     }
                     else if (!updatable)
                     {
-                        GpuTimer.RecordStaticBlas(mesh.VertexView.SizeInBytes);
+                        Active->GpuTimer.RecordStaticBlas(mesh.VertexView.SizeInBytes);
                     }
                     meshBarriers.push_back(UnorderedAccessBarrier(pending.Get()));
                 }
@@ -911,7 +1001,7 @@ namespace libe
         if (!meshBarriers.empty())
         {
             list->ResourceBarrier(static_cast<UINT>(meshBarriers.size()), meshBarriers.data());
-            GpuTimer.End(Commands.Get(), RhiGpuPass::BottomLevel);
+            Active->GpuTimer.End(Active->Commands.Get(), RhiGpuPass::BottomLevel);
         }
 
         const auto size = nativeInstances.size() * sizeof(D3D12_RAYTRACING_INSTANCE_DESC);
@@ -934,26 +1024,26 @@ namespace libe
         };
         temporary.push_back(std::move(upload));
         auto result = std::make_shared<RayScene>();
-        const auto buildStart = GpuTimer.CpuNow();
+        const auto buildStart = Active->GpuTimer.CpuNow();
         const RhiRaySurfaceLayout empty;
         auto surfaces = BuildRaySurfaceUpdate(instances, RayCache ? RayCache->Layout : empty);
         result->Layout = std::move(surfaces.Layout);
-        GpuTimer.EndCpu(RhiCpuPass::RaySurfaceBuild, buildStart);
-        const auto uploadStart = GpuTimer.CpuNow();
+        Active->GpuTimer.EndCpu(RhiCpuPass::RaySurfaceBuild, buildStart);
+        const auto uploadStart = Active->GpuTimer.CpuNow();
         const auto uploadBytes = surfaces.Rows.size() * sizeof(RhiRaySurfaceRow);
         auto surfaceUpload = CreateRayBuffer(Device->RayDevice.Get(), uploadBytes, D3D12_HEAP_TYPE_UPLOAD,
             D3D12_RESOURCE_STATE_GENERIC_READ);
         Check(surfaceUpload->Map(0, &noReads, &mapped), "Map ray surface table");
         std::memcpy(mapped, surfaces.Rows.data(), uploadBytes);
         surfaceUpload->Unmap(0, nullptr);
-        GpuTimer.RecordSurfaceUpload(uploadBytes, uploadBytes - surfaces.Uploads.front().Count * sizeof(RhiRaySurfaceRow),
+        Active->GpuTimer.RecordSurfaceUpload(uploadBytes, uploadBytes - surfaces.Uploads.front().Count * sizeof(RhiRaySurfaceRow),
             surfaces.RowCount, surfaces.Rebuild);
 
-        // This target waits for its previous submission before reusing any ranges.
+        // Queue order and the read-to-copy transition protect previous readers.
         constexpr auto kSurfaceRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
             D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         const auto surfaceBytes = surfaces.RowCount * sizeof(RhiRaySurfaceRow);
-        GpuTimer.Start(Commands.Get(), RhiGpuPass::RaySurfaceCopy);
+        Active->GpuTimer.Start(Active->Commands.Get(), RhiGpuPass::RaySurfaceCopy);
         if (surfaces.Rebuild == RaySurfaceRebuild::NotRequired)
         {
             result->Surfaces = RayCache->Surfaces;
@@ -1010,15 +1100,15 @@ namespace libe
 
         const auto readable = Transition(result->Surfaces.Get(), D3D12_RESOURCE_STATE_COPY_DEST, kSurfaceRead);
         list->ResourceBarrier(1, &readable);
-        GpuTimer.End(Commands.Get(), RhiGpuPass::RaySurfaceCopy);
+        Active->GpuTimer.End(Active->Commands.Get(), RhiGpuPass::RaySurfaceCopy);
         temporary.push_back(std::move(surfaceUpload));
 
-        GpuTimer.EndCpu(RhiCpuPass::RaySurfaceUpload, uploadStart);
-        GpuTimer.Start(Commands.Get(), RhiGpuPass::TopLevel);
+        Active->GpuTimer.EndCpu(RhiCpuPass::RaySurfaceUpload, uploadStart);
+        Active->GpuTimer.Start(Active->Commands.Get(), RhiGpuPass::TopLevel);
         result->Acceleration = BuildAcceleration(list.Get(), input, temporary);
         const auto barrier = UnorderedAccessBarrier(result->Acceleration.Get());
         list->ResourceBarrier(1, &barrier);
-        GpuTimer.End(Commands.Get(), RhiGpuPass::TopLevel);
+        Active->GpuTimer.End(Active->Commands.Get(), RhiGpuPass::TopLevel);
         result->Instances.assign(instances.begin(), instances.end());
         return result;
     }
@@ -1045,28 +1135,28 @@ namespace libe
         auto& mesh = *job.Geometry->m_state;
         auto* buffer = mesh.VertexBuffer.Get();
         auto barrier = Transition(buffer, d3d12::kSkinnedVertexReadState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        Commands->ResourceBarrier(1, &barrier);
-        Commands->SetPipelineState(mesh.DeformationPipeline.Get());
-        Commands->SetComputeRootSignature(mesh.DeformationRoot.Get());
-        Commands->SetComputeRootShaderResourceView(1, address);
-        Commands->SetComputeRootUnorderedAccessView(3, buffer->GetGPUVirtualAddress());
+        Active->Commands->ResourceBarrier(1, &barrier);
+        Active->Commands->SetPipelineState(mesh.DeformationPipeline.Get());
+        Active->Commands->SetComputeRootSignature(mesh.DeformationRoot.Get());
+        Active->Commands->SetComputeRootShaderResourceView(1, address);
+        Active->Commands->SetComputeRootUnorderedAccessView(3, buffer->GetGPUVirtualAddress());
         const auto groups = (count + kSkinningGroupSize - 1) / kSkinningGroupSize;
         const auto dispatch = [&](uint32_t normalsPass)
         {
             const uint32_t constants[] = {job.Geometry->m_vertexCount, count, shared, normalsPass};
-            Commands->SetComputeRoot32BitConstants(0, 4, constants, 0);
-            Commands->Dispatch(std::min(groups, kSkinningMaxGroupsX),
+            Active->Commands->SetComputeRoot32BitConstants(0, 4, constants, 0);
+            Active->Commands->Dispatch(std::min(groups, kSkinningMaxGroupsX),
                 (groups + kSkinningMaxGroupsX - 1) / kSkinningMaxGroupsX, 1);
         };
         if (job.PositionsChanged)
         {
             dispatch(0);
             const auto positionsReady = UnorderedAccessBarrier(buffer);
-            Commands->ResourceBarrier(1, &positionsReady);
+            Active->Commands->ResourceBarrier(1, &positionsReady);
         }
         dispatch(1);
         std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
-        Commands->ResourceBarrier(1, &barrier);
+        Active->Commands->ResourceBarrier(1, &barrier);
         return count * 16u + shared * 12u;
     }
 
@@ -1076,7 +1166,7 @@ namespace libe
         bool deforming = !scene.VertexUpdates.empty();
         if (deforming)
         {
-            GpuTimer.Start(Commands.Get(), RhiGpuPass::Deformation);
+            Active->GpuTimer.Start(Active->Commands.Get(), RhiGpuPass::Deformation);
             // One staging allocation across all sections; keep it until the queue fence.
             std::size_t bytes = 0;
             for (const auto& job : scene.VertexUpdates)
@@ -1096,18 +1186,19 @@ namespace libe
             std::size_t offset = 0;
             for (const auto& job : scene.VertexUpdates)
             {
+                Active->Owners.push_back(job.Geometry);
                 auto& mesh = *job.Geometry->m_state;
                 mesh.RayGeometryDirty |= job.PositionsChanged;
                 if (!job.Edits.empty())
                 {
                     const auto written = RecordFanUpdates(job, data + offset, upload->GetGPUVirtualAddress() + offset);
-                    GpuTimer.RecordDynamicUpload(written, false, static_cast<uint32_t>(job.Edits.size()));
+                    Active->GpuTimer.RecordDynamicUpload(written, false, static_cast<uint32_t>(job.Edits.size()));
                     offset += written;
                     continue;
                 }
                 auto* buffer = mesh.VertexBuffer.Get();
                 auto barrier = Transition(buffer, d3d12::kSkinnedVertexReadState, D3D12_RESOURCE_STATE_COPY_DEST);
-                Commands->ResourceBarrier(1, &barrier);
+                Active->Commands->ResourceBarrier(1, &barrier);
                 const auto vertices = std::span(job.Vertices);
                 const auto normals = offset + vertices.size_bytes();
                 std::memcpy(data + offset, vertices.data(), vertices.size_bytes());
@@ -1124,9 +1215,9 @@ namespace libe
                 std::size_t source = 0;
                 for (const auto range : job.Ranges)
                 {
-                    Commands->CopyBufferRegion(buffer, range.First * sizeof(RhiVertex),
+                    Active->Commands->CopyBufferRegion(buffer, range.First * sizeof(RhiVertex),
                         upload.Get(), offset + source * sizeof(RhiVertex), range.Count * sizeof(RhiVertex));
-                    Commands->CopyBufferRegion(buffer, mesh.VertexView.SizeInBytes + range.First * sizeof(RhiRaySurfaceRow),
+                    Active->Commands->CopyBufferRegion(buffer, mesh.VertexView.SizeInBytes + range.First * sizeof(RhiRaySurfaceRow),
                         upload.Get(), normals + source * sizeof(RhiRaySurfaceRow), range.Count * sizeof(RhiRaySurfaceRow));
                     source += range.Count;
                 }
@@ -1135,18 +1226,39 @@ namespace libe
                 {
                     const auto linkBytes = mesh.DynamicLinks.size() * sizeof(uint32_t);
                     std::memcpy(data + end, mesh.DynamicLinks.data(), linkBytes);
-                    Commands->CopyBufferRegion(buffer, end - offset, upload.Get(), end, linkBytes);
+                    Active->Commands->CopyBufferRegion(buffer, end - offset, upload.Get(), end, linkBytes);
                     end += linkBytes;
                 }
-                GpuTimer.RecordDynamicUpload(end - offset, !job.Geometry->GetUploadedRevision());
+                Active->GpuTimer.RecordDynamicUpload(end - offset, !job.Geometry->GetUploadedRevision());
                 offset = end;
                 std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
-                Commands->ResourceBarrier(1, &barrier);
+                Active->Commands->ResourceBarrier(1, &barrier);
             }
             upload->Unmap(0, nullptr);
             temporary.push_back(std::move(upload));
         }
 
+        // One upload buffer per slot, with a distinct aligned range per changed pose.
+        constexpr auto paletteSize = [](const RhiSkinningJob& job)
+        {
+            return (job.Palette.size_bytes() + 15) & ~std::size_t(15);
+        };
+        std::size_t paletteBytes = 0;
+        for (const auto& job : scene.Skinning)
+        {
+            if (job.Geometry->m_state->SkinRevision != job.Revision)
+            {
+                paletteBytes += paletteSize(job);
+            }
+        }
+        auto& palettes = Active->Palettes;
+        if (paletteBytes && (!palettes || palettes->GetDesc().Width < paletteBytes))
+        {
+            palettes = CreateRayBuffer(Device->Device.Get(), paletteBytes, D3D12_HEAP_TYPE_UPLOAD,
+                D3D12_RESOURCE_STATE_GENERIC_READ);
+        }
+
+        std::size_t paletteOffset = 0;
         for (const auto& job : scene.Skinning)
         {
             auto& skin = *job.Geometry->m_state;
@@ -1157,62 +1269,66 @@ namespace libe
 
             if (!deforming)
             {
-                GpuTimer.Start(Commands.Get(), RhiGpuPass::Deformation);
+                Active->GpuTimer.Start(Active->Commands.Get(), RhiGpuPass::Deformation);
                 deforming = true;
             }
+            Active->Owners.push_back(job.Geometry);
             if (skin.SkinSourceUpload)
             {
-                Commands->CopyBufferRegion(skin.SkinVertices.Get(), 0, skin.SkinSourceUpload.Get(), 0,
+                temporary.push_back(skin.SkinSourceUpload);
+                Active->Commands->CopyBufferRegion(skin.SkinVertices.Get(), 0, skin.SkinSourceUpload.Get(), 0,
                     job.Geometry->m_vertexCount * sizeof(RhiSkinVertex));
                 const auto ready = Transition(skin.SkinVertices.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
                     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-                Commands->ResourceBarrier(1, &ready);
+                Active->Commands->ResourceBarrier(1, &ready);
             }
 
             const D3D12_RANGE noReads
             {
             };
             void* mapped = nullptr;
-            Check(skin.SkinPalette->Map(0, &noReads, &mapped), "Map skinning palette");
-            std::memcpy(mapped, job.Palette.data(), job.Palette.size_bytes());
-            skin.SkinPalette->Unmap(0, nullptr);
+            Check(palettes->Map(0, &noReads, &mapped), "Map skinning palette");
+            std::memcpy(static_cast<std::byte*>(mapped) + paletteOffset, job.Palette.data(), job.Palette.size_bytes());
+            palettes->Unmap(0, nullptr);
 
             const auto before = Transition(skin.VertexBuffer.Get(), d3d12::kSkinnedVertexReadState,
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            Commands->ResourceBarrier(1, &before);
+            Active->Commands->ResourceBarrier(1, &before);
             const RhiSkinningConstants constants
             {
                 .VertexCount = job.Geometry->m_vertexCount,
                 .MaterialRow = job.MaterialRow,
                 .HasPose = static_cast<uint32_t>(job.HasPose),
             };
-            Commands->SetPipelineState(skin.DeformationPipeline.Get());
-            Commands->SetComputeRootSignature(skin.DeformationRoot.Get());
-            Commands->SetComputeRoot32BitConstants(0, sizeof(constants) / sizeof(uint32_t), &constants, 0);
-            Commands->SetComputeRootShaderResourceView(1, skin.SkinVertices->GetGPUVirtualAddress());
-            Commands->SetComputeRootShaderResourceView(2, skin.SkinPalette->GetGPUVirtualAddress());
-            Commands->SetComputeRootUnorderedAccessView(3, skin.VertexBuffer->GetGPUVirtualAddress());
+            Active->Commands->SetPipelineState(skin.DeformationPipeline.Get());
+            Active->Commands->SetComputeRootSignature(skin.DeformationRoot.Get());
+            Active->Commands->SetComputeRoot32BitConstants(0, sizeof(constants) / sizeof(uint32_t), &constants, 0);
+            Active->Commands->SetComputeRootShaderResourceView(1, skin.SkinVertices->GetGPUVirtualAddress());
+            Active->Commands->SetComputeRootShaderResourceView(2, palettes->GetGPUVirtualAddress() + paletteOffset);
+            paletteOffset += paletteSize(job);
+            Active->Commands->SetComputeRootUnorderedAccessView(3, skin.VertexBuffer->GetGPUVirtualAddress());
             if (job.Geometry->m_usesSurfaceMaterials)
             {
-                Commands->SetComputeRootShaderResourceView(4, SurfaceMaterials->GetGPUVirtualAddress());
+                Active->Commands->SetComputeRootShaderResourceView(4, Active->SurfaceMaterials->GetGPUVirtualAddress());
             }
             const auto groups = (constants.VertexCount + kSkinningGroupSize - 1) / kSkinningGroupSize;
-            Commands->Dispatch(std::min(groups, kSkinningMaxGroupsX),
+            Active->Commands->Dispatch(std::min(groups, kSkinningMaxGroupsX),
                 (groups + kSkinningMaxGroupsX - 1) / kSkinningMaxGroupsX, 1);
             const auto after = Transition(skin.VertexBuffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                 d3d12::kSkinnedVertexReadState);
-            Commands->ResourceBarrier(1, &after);
+            Active->Commands->ResourceBarrier(1, &after);
             skin.RayGeometryDirty = true;
         }
         if (deforming)
         {
-            GpuTimer.End(Commands.Get(), RhiGpuPass::Deformation);
+            Active->GpuTimer.End(Active->Commands.Get(), RhiGpuPass::Deformation);
         }
     }
 
     void D3d12FrameTarget::EncodeDraw(const RhiDrawCommand& draw,
         const RayScene* rayScene)
     {
+        Active->Retain(draw);
         const auto& pipeline = *draw.Pipeline->m_state;
         const D3D12_VIEWPORT viewport
         {
@@ -1225,22 +1341,22 @@ namespace libe
             static_cast<LONG>(draw.Viewport.X + draw.Viewport.Width),
             static_cast<LONG>(draw.Viewport.Y + draw.Viewport.Height),
         };
-        Commands->SetPipelineState(pipeline.Pipeline.Get());
-        Commands->SetGraphicsRootSignature(pipeline.RootSignature.Get());
+        Active->Commands->SetPipelineState(pipeline.Pipeline.Get());
+        Active->Commands->SetGraphicsRootSignature(pipeline.RootSignature.Get());
         if (pipeline.MaterialRootIndex != UINT_MAX)
         {
-            Commands->SetGraphicsRootShaderResourceView(pipeline.MaterialRootIndex, SurfaceMaterials->GetGPUVirtualAddress());
+            Active->Commands->SetGraphicsRootShaderResourceView(pipeline.MaterialRootIndex, Active->SurfaceMaterials->GetGPUVirtualAddress());
         }
         if (draw.ConstantCount != 0)
         {
-            Commands->SetGraphicsRoot32BitConstants(0, draw.ConstantCount, draw.Constants.data(), 0);
+            Active->Commands->SetGraphicsRoot32BitConstants(0, draw.ConstantCount, draw.Constants.data(), 0);
         }
-        Commands->RSSetViewports(1, &viewport);
-        Commands->RSSetScissorRects(1, &scissor);
-        Commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        Active->Commands->RSSetViewports(1, &viewport);
+        Active->Commands->RSSetScissorRects(1, &scissor);
+        Active->Commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         if (pipeline.VertexBuffer)
         {
-            Commands->IASetVertexBuffers(0, 1, &pipeline.VertexView);
+            Active->Commands->IASetVertexBuffers(0, 1, &pipeline.VertexView);
         }
         if (pipeline.TextureHeap)
         {
@@ -1248,8 +1364,8 @@ namespace libe
             {
                 pipeline.TextureHeap.Get(),
             };
-            Commands->SetDescriptorHeaps(1, heaps);
-            Commands->SetGraphicsRootDescriptorTable(1, heaps[0]->GetGPUDescriptorHandleForHeapStart());
+            Active->Commands->SetDescriptorHeaps(1, heaps);
+            Active->Commands->SetGraphicsRootDescriptorTable(1, heaps[0]->GetGPUDescriptorHandleForHeapStart());
         }
         if (draw.Texture && !draw.Pipeline->m_samplesGBuffer)
         {
@@ -1258,16 +1374,16 @@ namespace libe
             {
                 texture.Heap.Get(),
             };
-            Commands->SetDescriptorHeaps(1, heaps);
-            Commands->SetGraphicsRootDescriptorTable(1, texture.Heap->GetGPUDescriptorHandleForHeapStart());
+            Active->Commands->SetDescriptorHeaps(1, heaps);
+            Active->Commands->SetGraphicsRootDescriptorTable(1, texture.Heap->GetGPUDescriptorHandleForHeapStart());
         }
         const auto& colorTexture = draw.Texture ? draw.Texture : draw.Pipeline->m_textures[0];
         if (draw.Pipeline->m_samplesGBuffer && !draw.Pipeline->m_samplesRayScene && colorTexture)
         {
             auto* native = Device->Device.Get();
             const auto stride = native->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-            auto cpu = TexturedSceneSrv->GetCPUDescriptorHandleForHeapStart();
-            auto gpu = TexturedSceneSrv->GetGPUDescriptorHandleForHeapStart();
+            auto cpu = Active->TexturedSceneSrv->GetCPUDescriptorHandleForHeapStart();
+            auto gpu = Active->TexturedSceneSrv->GetGPUDescriptorHandleForHeapStart();
             cpu.ptr += static_cast<SIZE_T>(TexturedSceneSrvOffset) * stride;
             gpu.ptr += static_cast<UINT64>(TexturedSceneSrvOffset) * stride;
             native->CreateShaderResourceView(colorTexture->m_state->Texture.Get(), nullptr, cpu);
@@ -1277,49 +1393,81 @@ namespace libe
 
             ID3D12DescriptorHeap* heaps[]
             {
-                TexturedSceneSrv.Get(),
+                Active->TexturedSceneSrv.Get(),
             };
-            Commands->SetDescriptorHeaps(1, heaps);
-            Commands->SetGraphicsRootDescriptorTable(1, gpu);
+            Active->Commands->SetDescriptorHeaps(1, heaps);
+            Active->Commands->SetGraphicsRootDescriptorTable(1, gpu);
         }
         else if (draw.Pipeline->m_samplesGBuffer || draw.Pipeline->m_colorSource)
         {
             ID3D12DescriptorHeap* heaps[]
             {
-                GBufferSrv.Get(),
+                Active->GBufferSrv.Get(),
             };
-            Commands->SetDescriptorHeaps(1, heaps);
+            Active->Commands->SetDescriptorHeaps(1, heaps);
             auto descriptor = heaps[0]->GetGPUDescriptorHandleForHeapStart();
             if (draw.Pipeline->m_colorSource)
             {
                 descriptor.ptr += d3d12::kEffectSrvs[LightingEffectIndex(*draw.Pipeline->m_colorSource)] *
                     Device->Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             }
-            Commands->SetGraphicsRootDescriptorTable(1, descriptor);
+            Active->Commands->SetGraphicsRootDescriptorTable(1, descriptor);
         }
         if (draw.Pipeline->m_samplesRayScene)
         {
-            Commands->SetGraphicsRootShaderResourceView(2, rayScene->Acceleration->GetGPUVirtualAddress());
-            Commands->SetGraphicsRootShaderResourceView(3, rayScene->Surfaces->GetGPUVirtualAddress());
+            Active->Commands->SetGraphicsRootShaderResourceView(2, rayScene->Acceleration->GetGPUVirtualAddress());
+            Active->Commands->SetGraphicsRootShaderResourceView(3, rayScene->Surfaces->GetGPUVirtualAddress());
             if (draw.Texture)
             {
-                Commands->SetGraphicsRootDescriptorTable(4, GetFrameGpuDescriptor(d3d12::kRayBaseColorSrv));
+                Active->Commands->SetGraphicsRootDescriptorTable(4, GetFrameGpuDescriptor(d3d12::kRayBaseColorSrv));
                 if (draw.RayTransparency && draw.Pipeline->m_writesHdrSceneColor)
                 {
                     const auto& extra = draw.RayTransparency->SurfaceConstants;
-                    Commands->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(extra.size()), extra.data(), draw.ConstantCount);
+                    Active->Commands->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(extra.size()), extra.data(), draw.ConstantCount);
                 }
             }
         }
-        Commands->DrawInstanced(draw.VertexCount, 1, draw.FirstVertex, 0);
+        Active->Commands->DrawInstanced(draw.VertexCount, 1, draw.FirstVertex, 0);
     }
 
     void D3d12FrameTarget::Submit(uint32_t width, uint32_t height,
         const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands, const RhiFramePasses& scene)
     {
-        GpuTimer.Begin(Device->Device.Get(), Device->GraphicsQueue.Get(), scene.Profiler);
-        const auto encodeStart = GpuTimer.CpuNow();
-        if (width != Width || height != Height)
+        if (SignalPending)
+        {
+            throw std::runtime_error("Cannot reuse a Direct3D 12 target after a failed fence signal.");
+        }
+        RetireCompleted();
+        const bool offscreen = IsOffscreen();
+        const bool resize = width != Width || height != Height;
+        const auto slotFence = FenceValue < Slots.size() ? 0 : FenceValue - Slots.size() + 1;
+        const auto required = resize ? FenceValue : slotFence;
+        const bool blocked = required > Retired;
+        const auto waitStart = D3d12GpuTimer::Clock::now();
+        if (blocked)
+        {
+            WaitUntil(required);
+            RetireCompleted();
+        }
+
+        check(FenceValue - Retired < Slots.size());
+        Active = &Slots[FenceValue % Slots.size()];
+        Active->Release(); // Also discard any previously aborted recording.
+        auto& timer = Active->GpuTimer;
+        const auto waitEnd = D3d12GpuTimer::Clock::now();
+        timer.Begin(Device->Device.Get(), Device->GraphicsQueue.Get(), scene.Profiler, FenceValue + 1, scene.Timeline);
+        auto& sample = timer.Sample();
+        sample.CpuMilliseconds[CpuPassIndex(RhiCpuPass::FenceWait)] = 0.0;
+        if (blocked)
+        {
+            sample.WaitFence = required;
+            sample.WaitReason = resize ? RhiFenceWait::Resize : RhiFenceWait::SlotReuse;
+            sample.CpuMilliseconds[CpuPassIndex(RhiCpuPass::FenceWait)] =
+                std::chrono::duration<double, std::milli>(waitEnd - waitStart).count();
+        }
+        timer.Mark(&RhiFrameTimeline::EncodeStart);
+        const auto encodeStart = timer.CpuNow();
+        if (resize)
         {
             Resize(width, height, color);
         }
@@ -1331,16 +1479,16 @@ namespace libe
         if (!scene.SurfaceMaterials.empty())
         {
             const auto bytes = scene.SurfaceMaterials.size() * sizeof(RhiRaySurfaceRow);
-            if (!SurfaceMaterials || SurfaceMaterials->GetDesc().Width < bytes)
+            if (!Active->SurfaceMaterials || Active->SurfaceMaterials->GetDesc().Width < bytes)
             {
-                SurfaceMaterials = CreateRayBuffer(Device->Device.Get(), bytes, D3D12_HEAP_TYPE_UPLOAD,
+                Active->SurfaceMaterials = CreateRayBuffer(Device->Device.Get(), bytes, D3D12_HEAP_TYPE_UPLOAD,
                     D3D12_RESOURCE_STATE_GENERIC_READ);
             }
             const D3D12_RANGE noReads{};
             void* mapped = nullptr;
-            Check(SurfaceMaterials->Map(0, &noReads, &mapped), "Map surface materials");
+            Check(Active->SurfaceMaterials->Map(0, &noReads, &mapped), "Map surface materials");
             std::memcpy(mapped, scene.SurfaceMaterials.data(), bytes);
-            SurfaceMaterials->Unmap(0, nullptr);
+            Active->SurfaceMaterials->Unmap(0, nullptr);
         }
         const auto textured = [](const RhiDrawCommand& draw)
         {
@@ -1354,7 +1502,7 @@ namespace libe
             texturedSceneDraws += std::ranges::count_if(pass.Commands, textured);
         }
         TexturedSceneSrvOffset = 0;
-        if (texturedSceneDraws > TexturedSceneSrvCapacity / 2)
+        if (texturedSceneDraws > Active->TexturedSceneSrvCapacity / 2)
         {
             if (texturedSceneDraws > D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1 / 2)
             {
@@ -1368,11 +1516,12 @@ namespace libe
             };
             ComPtr<ID3D12DescriptorHeap> descriptors;
             Check(Device->Device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&descriptors)), "Create textured scene descriptor table");
-            TexturedSceneSrv = std::move(descriptors);
-            TexturedSceneSrvCapacity = heap.NumDescriptors;
+            Active->TexturedSceneSrv = std::move(descriptors);
+            Active->TexturedSceneSrvCapacity = heap.NumDescriptors;
         }
         if (scene.UsesGBuffer)
         {
+            PrepareDescriptors();
             if (!scene.RayInstances.empty())
             {
                 const auto& transparency = scene.LightingEffects[LightingEffectIndex(RhiLightingEffect::Transparency)];
@@ -1397,47 +1546,51 @@ namespace libe
                 }
             }
         }
-        if (!scene.DepthMap.Commands.empty() && !DepthMap)
+        if (!scene.DepthMap.Commands.empty())
         {
-            CreateDepthMap();
+            if (!DepthMap)
+            {
+                CreateDepthMap();
+            }
+            BindDepthMap();
         }
 
-        const bool offscreen = IsOffscreen();
-        Check(Allocator->Reset(), "Reset command allocator");
-        Check(Commands->Reset(Allocator.Get(), nullptr), "Reset command list");
-        std::vector<ComPtr<ID3D12Resource>> rayTemporary;
+        Check(Active->Allocator->Reset(), "Reset command allocator");
+        Check(Active->Commands->Reset(Active->Allocator.Get(), nullptr), "Reset command list");
+        auto& rayTemporary = Active->Temporary;
         std::unordered_map<RhiPipeline::State*, ComPtr<ID3D12Resource>> pendingMeshes;
-        GpuTimer.Start(Commands.Get(), RhiGpuPass::Total);
+        timer.Start(Active->Commands.Get(), RhiGpuPass::Total);
         RecordDeformations(scene, rayTemporary);
-        GpuTimer.SetRayInstanceCount(static_cast<uint32_t>(scene.RayInstances.size()));
+        timer.SetRayInstanceCount(static_cast<uint32_t>(scene.RayInstances.size()));
         auto rayScene = RecordRayScene(scene.RayInstances, scene.VertexUpdates, pendingMeshes, rayTemporary);
 
         if (scene.UsesGBuffer)
         {
-            GpuTimer.Start(Commands.Get(), RhiGpuPass::GBuffer);
+            timer.Start(Active->Commands.Get(), RhiGpuPass::GBuffer);
             RecordGeometry(scene.GBuffer);
-            GpuTimer.End(Commands.Get(), RhiGpuPass::GBuffer);
+            timer.End(Active->Commands.Get(), RhiGpuPass::GBuffer);
         }
         for (const auto kind : RhiFramePasses::EffectOrder)
         {
             if (kind == RhiLightingEffect::Transparency && !opaqueScenePasses.empty())
             {
-                GpuTimer.Start(Commands.Get(), RhiGpuPass::SceneColor);
+                timer.Start(Active->Commands.Get(), RhiGpuPass::SceneColor);
                 for (const auto& pass : opaqueScenePasses)
                 {
+                    Active->Owners.push_back(pass.Target);
                     const auto& snapshot = *pass.Target->m_state;
                     auto barrier = Transition(snapshot.Texture.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                         D3D12_RESOURCE_STATE_RENDER_TARGET);
-                    Commands->ResourceBarrier(1, &barrier);
+                    Active->Commands->ResourceBarrier(1, &barrier);
                     const auto output = snapshot.Rtv->GetCPUDescriptorHandleForHeapStart();
-                    Commands->ClearRenderTargetView(output, color.data(), 0, nullptr);
-                    Commands->OMSetRenderTargets(1, &output, FALSE, nullptr);
+                    Active->Commands->ClearRenderTargetView(output, color.data(), 0, nullptr);
+                    Active->Commands->OMSetRenderTargets(1, &output, FALSE, nullptr);
                     for (const auto& draw : pass.Commands)
                     {
                         EncodeDraw(draw, rayScene.get());
                     }
                     std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
-                    Commands->ResourceBarrier(1, &barrier);
+                    Active->Commands->ResourceBarrier(1, &barrier);
                 }
             }
             const auto& effect = scene.LightingEffects[LightingEffectIndex(kind)];
@@ -1446,7 +1599,7 @@ namespace libe
                 continue;
             }
             const auto pass = kLightingGpuPasses[LightingEffectIndex(effect.front().Pipeline->m_lightingEffect)];
-            GpuTimer.Start(Commands.Get(), pass);
+            timer.Start(Active->Commands.Get(), pass);
             if (pass == RhiGpuPass::Shadow && !scene.DepthMap.Commands.empty())
             {
                 RecordDepthMap(scene.DepthMap);
@@ -1459,12 +1612,12 @@ namespace libe
             {
                 RecordLightingEffect(effect, rayScene.get());
             }
-            GpuTimer.End(Commands.Get(), pass);
+            timer.End(Active->Commands.Get(), pass);
         }
 
         if (opaqueScenePasses.empty())
         {
-            GpuTimer.Start(Commands.Get(), RhiGpuPass::SceneColor);
+            timer.Start(Active->Commands.Get(), RhiGpuPass::SceneColor);
         }
         const auto index = offscreen ? 0u : Swapchain->GetCurrentBackBufferIndex();
         D3D12_RESOURCE_BARRIER barrier
@@ -1478,55 +1631,57 @@ namespace libe
                 .StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET,
             },
         };
-        Commands->ResourceBarrier(1, &barrier);
+        Active->Commands->ResourceBarrier(1, &barrier);
         auto target = RtvHeap->GetCPUDescriptorHandleForHeapStart();
         target.ptr += static_cast<SIZE_T>(index) * RtvStride;
-        Commands->ClearRenderTargetView(target, color.data(), 0, nullptr);
+        Active->Commands->ClearRenderTargetView(target, color.data(), 0, nullptr);
         if (scene.SceneColorTarget)
         {
+            Active->Owners.push_back(scene.SceneColorTarget);
             auto sceneBarrier = barrier;
             sceneBarrier.Transition.pResource = scene.SceneColorTarget->m_state->Texture.Get();
             sceneBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-            Commands->ResourceBarrier(1, &sceneBarrier);
+            Active->Commands->ResourceBarrier(1, &sceneBarrier);
             target = scene.SceneColorTarget->m_state->Rtv->GetCPUDescriptorHandleForHeapStart();
-            Commands->ClearRenderTargetView(target, color.data(), 0, nullptr);
+            Active->Commands->ClearRenderTargetView(target, color.data(), 0, nullptr);
         }
         const auto depth = DsvHeap->GetCPUDescriptorHandleForHeapStart();
-        Commands->ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+        Active->Commands->ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
         for (const auto& draw : commands)
         {
-            Commands->OMSetRenderTargets(1, &target, FALSE, draw.Pipeline->m_state->DepthTest ? &depth : nullptr);
+            Active->Commands->OMSetRenderTargets(1, &target, FALSE, draw.Pipeline->m_state->DepthTest ? &depth : nullptr);
             EncodeDraw(draw, rayScene.get());
         }
 
-        GpuTimer.End(Commands.Get(), RhiGpuPass::SceneColor);
+        timer.End(Active->Commands.Get(), RhiGpuPass::SceneColor);
         if (scene.SceneColorTarget)
         {
             auto transition = barrier;
             transition.Transition.pResource = scene.SceneColorTarget->m_state->Texture.Get();
             transition.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
             transition.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-            Commands->ResourceBarrier(1, &transition);
+            Active->Commands->ResourceBarrier(1, &transition);
             for (std::size_t passIndex = 0; passIndex < scene.PostProcess.size(); ++passIndex)
             {
                 const auto& pass = scene.PostProcess[passIndex];
                 if (scene.StartsPostProcessTiming(passIndex))
                 {
-                    GpuTimer.Start(Commands.Get(), *pass.Timing);
+                    timer.Start(Active->Commands.Get(), *pass.Timing);
                 }
                 auto output = RtvHeap->GetCPUDescriptorHandleForHeapStart();
                 output.ptr += static_cast<SIZE_T>(index) * RtvStride;
                 if (pass.Target)
                 {
+                    Active->Owners.push_back(pass.Target);
                     transition.Transition.pResource = pass.Target->m_state->Texture.Get();
                     transition.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
                     transition.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
-                    Commands->ResourceBarrier(1, &transition);
+                    Active->Commands->ResourceBarrier(1, &transition);
                     output = pass.Target->m_state->Rtv->GetCPUDescriptorHandleForHeapStart();
                     constexpr float transparent[4] = {};
-                    Commands->ClearRenderTargetView(output, transparent, 0, nullptr);
+                    Active->Commands->ClearRenderTargetView(output, transparent, 0, nullptr);
                 }
-                Commands->OMSetRenderTargets(1, &output, FALSE, nullptr);
+                Active->Commands->OMSetRenderTargets(1, &output, FALSE, nullptr);
                 for (const auto& draw : pass.Commands)
                 {
                     EncodeDraw(draw);
@@ -1534,11 +1689,11 @@ namespace libe
                 if (pass.Target)
                 {
                     std::swap(transition.Transition.StateBefore, transition.Transition.StateAfter);
-                    Commands->ResourceBarrier(1, &transition);
+                    Active->Commands->ResourceBarrier(1, &transition);
                 }
                 if (scene.EndsPostProcessTiming(passIndex))
                 {
-                    GpuTimer.End(Commands.Get(), *pass.Timing);
+                    timer.End(Active->Commands.Get(), *pass.Timing);
                 }
             }
             target = RtvHeap->GetCPUDescriptorHandleForHeapStart();
@@ -1546,10 +1701,11 @@ namespace libe
         }
         if (!scene.Overlay.empty() || !scene.TexturePasses.empty())
         {
-            GpuTimer.Start(Commands.Get(), RhiGpuPass::Overlay);
+            timer.Start(Active->Commands.Get(), RhiGpuPass::Overlay);
         }
         for (const auto& pass : scene.TexturePasses)
         {
+            Active->Owners.push_back(pass.Target);
             auto& texture = *pass.Target->m_state;
             D3D12_RESOURCE_BARRIER textureBarrier
             {
@@ -1562,23 +1718,23 @@ namespace libe
                     .StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET,
                 },
             };
-            Commands->ResourceBarrier(1, &textureBarrier);
+            Active->Commands->ResourceBarrier(1, &textureBarrier);
             const auto view = texture.Rtv->GetCPUDescriptorHandleForHeapStart();
             constexpr float clear[4]
             {
                 0, 0, 0, 0,
             };
-            Commands->ClearRenderTargetView(view, clear, 0, nullptr);
-            Commands->OMSetRenderTargets(1, &view, FALSE, nullptr);
+            Active->Commands->ClearRenderTargetView(view, clear, 0, nullptr);
+            Active->Commands->OMSetRenderTargets(1, &view, FALSE, nullptr);
             for (const auto& draw : pass.Commands)
             {
                 EncodeDraw(draw);
             }
             std::swap(textureBarrier.Transition.StateBefore, textureBarrier.Transition.StateAfter);
-            Commands->ResourceBarrier(1, &textureBarrier);
+            Active->Commands->ResourceBarrier(1, &textureBarrier);
         }
         // Preserve the resolved scene and composite display overlays in recording order.
-        Commands->OMSetRenderTargets(1, &target, FALSE, nullptr);
+        Active->Commands->OMSetRenderTargets(1, &target, FALSE, nullptr);
         for (const auto& draw : scene.Overlay)
         {
             EncodeDraw(draw);
@@ -1586,10 +1742,10 @@ namespace libe
 
         if (!scene.Overlay.empty() || !scene.TexturePasses.empty())
         {
-            GpuTimer.End(Commands.Get(), RhiGpuPass::Overlay);
+            timer.End(Active->Commands.Get(), RhiGpuPass::Overlay);
         }
         std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
-        Commands->ResourceBarrier(1, &barrier);
+        Active->Commands->ResourceBarrier(1, &barrier);
         if (offscreen)
         {
             const D3D12_TEXTURE_COPY_LOCATION source
@@ -1604,35 +1760,36 @@ namespace libe
                 .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
                 .PlacedFootprint = ReadbackLayout,
             };
-            Commands->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+            Active->Commands->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
         }
 
-        GpuTimer.End(Commands.Get(), RhiGpuPass::Total);
-        GpuTimer.Resolve(Commands.Get());
-        Check(Commands->Close(), "Close frame command list");
+        timer.End(Active->Commands.Get(), RhiGpuPass::Total);
+        timer.Resolve(Active->Commands.Get());
+        Check(Active->Commands->Close(), "Close frame command list");
         ID3D12CommandList* commandLists[]
         {
-            Commands.Get(),
+            Active->Commands.Get(),
         };
-        GpuTimer.EndCpu(RhiCpuPass::Encode, encodeStart);
-        const auto submitStart = GpuTimer.CpuNow();
-        Device->GraphicsQueue->ExecuteCommandLists(1, commandLists);
-        GpuTimer.EndCpu(RhiCpuPass::Submit, submitStart);
-        HRESULT result = S_OK;
-        if (!offscreen)
+        Active->Rays = rayScene;
+        timer.EndCpu(RhiCpuPass::Encode, encodeStart);
+        RetireCompleted();
+        if (FenceValue - Retired >= kSubmissionLimit)
         {
-            // Windowed VSync-off requires matching creation, resize and present flags when supported.
-            const UINT presentFlags = AllowsTearing ? DXGI_PRESENT_ALLOW_TEARING : 0u;
-            const auto presentStart = GpuTimer.CpuNow();
-            result = Swapchain->Present(0, presentFlags);
-            GpuTimer.EndCpu(RhiCpuPass::Present, presentStart);
+            sample.WaitFence = FenceValue - kSubmissionLimit + 1;
+            sample.WaitReason = RhiFenceWait::QueueLimit;
+            const auto limitStart = timer.CpuNow();
+            WaitUntil(sample.WaitFence);
+            timer.EndCpu(RhiCpuPass::FenceWait, limitStart);
+            RetireCompleted();
         }
-
-        // Serialize this bootstrap's single allocator/list before reuse or resize.
-        const auto waitStart = GpuTimer.CpuNow();
-        WaitIdle();
-        GpuTimer.EndCpu(RhiCpuPass::FenceWait, waitStart);
-        GpuTimer.Publish();
+        sample.QueueDepth = static_cast<uint32_t>(FenceValue - Retired + 1);
+        const auto submitStart = timer.CpuNow();
+        timer.Mark(&RhiFrameTimeline::SubmitStart);
+        Device->GraphicsQueue->ExecuteCommandLists(1, commandLists);
+        timer.Mark(&RhiFrameTimeline::SubmitEnd);
+        timer.EndCpu(RhiCpuPass::Submit, submitStart);
+        // Revisions describe ordered queue contents. Active owns every resource
+        // consumed by this submission until Retired reaches its fence value.
         for (const auto& job : scene.VertexUpdates)
         {
             job.Geometry->m_uploadedRevision = job.Revision;
@@ -1654,7 +1811,34 @@ namespace libe
             mesh->RayGeometryDirty = false;
         }
         RayCache = std::move(rayScene);
+
+        HRESULT result = S_OK;
+        if (!offscreen)
+        {
+            // Windowed VSync-off requires matching creation, resize and present flags when supported.
+            const UINT presentFlags = AllowsTearing ? DXGI_PRESENT_ALLOW_TEARING : 0u;
+            const auto presentStart = timer.CpuNow();
+            timer.Mark(&RhiFrameTimeline::PresentStart);
+            result = Swapchain->Present(0, presentFlags);
+            timer.EndCpu(RhiCpuPass::Present, presentStart);
+            timer.Mark(&RhiFrameTimeline::PresentEnd);
+        }
+
+        SignalPending = true;
+        ++FenceValue;
+        Check(Device->GraphicsQueue->Signal(Fence.Get(), FenceValue), "Signal frame fence");
+        SignalPending = false;
+
         Check(result, "Present");
+        if (offscreen)
+        {
+            sample.WaitFence = FenceValue;
+            sample.WaitReason = RhiFenceWait::Readback;
+            const auto readStart = timer.CpuNow();
+            WaitUntil(FenceValue);
+            timer.EndCpu(RhiCpuPass::FenceWait, readStart);
+        }
+        RetireCompleted();
     }
 
     std::vector<uint8_t> D3d12FrameTarget::ReadPixels()

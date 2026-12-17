@@ -15,13 +15,25 @@ namespace libe
     class D3d12GpuTimer final
     {
     public:
-        void Begin(ID3D12Device* device, ID3D12CommandQueue* queue, const std::shared_ptr<RhiGpuProfiler>& profiler)
+        void Begin(ID3D12Device* device, ID3D12CommandQueue* queue,
+            const std::shared_ptr<RhiGpuProfiler>& profiler, uint64_t frameId, RhiFrameTimeline timeline)
         {
             m_profiler = profiler && profiler->IsEnabled() ? profiler : nullptr;
             m_active.fill(false);
             if (m_profiler)
             {
                 m_timings = {};
+                m_timings.FrameId = frameId;
+                m_timings.Timeline = timeline;
+                LARGE_INTEGER frequency;
+                LARGE_INTEGER now;
+                QueryPerformanceFrequency(&frequency);
+                QueryPerformanceCounter(&now);
+                const auto cpu = RhiFrameTimeline::Now();
+                UINT64 qpc = 0;
+                m_calibrated = SUCCEEDED(queue->GetClockCalibration(&m_gpuOrigin, &qpc));
+                m_cpuOrigin = cpu + static_cast<int64_t>((static_cast<double>(qpc) - now.QuadPart) *
+                    1.0e9 / static_cast<double>(frequency.QuadPart));
             }
             if (!m_profiler || m_readback)
             {
@@ -54,6 +66,19 @@ namespace libe
             };
             Check(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
                 D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&m_readback)));
+        }
+
+        RhiGpuTimings& Sample() noexcept
+        {
+            return m_timings;
+        }
+
+        void Mark(int64_t RhiFrameTimeline::* marker)
+        {
+            if (m_profiler)
+            {
+                m_timings.Timeline.*marker = RhiFrameTimeline::Now();
+            }
         }
 
         using Clock = std::chrono::steady_clock;
@@ -164,6 +189,17 @@ namespace libe
                     m_timings.Milliseconds[index] = double(ticks[index * 2 + 1] - ticks[index * 2]) * 1000.0 / double(m_frequency);
                 }
             }
+            if (m_calibrated)
+            {
+                const auto cpuTime = [&](uint64_t tick)
+                {
+                    return m_cpuOrigin + static_cast<int64_t>((static_cast<double>(tick) - m_gpuOrigin) *
+                        1.0e9 / static_cast<double>(m_frequency));
+                };
+                const auto total = GpuPassIndex(RhiGpuPass::Total) * 2;
+                m_timings.Timeline.GpuStart = cpuTime(ticks[total]);
+                m_timings.Timeline.GpuEnd = cpuTime(ticks[total + 1]);
+            }
             const D3D12_RANGE noWrites
             {
             };
@@ -183,6 +219,9 @@ namespace libe
 
         Microsoft::WRL::ComPtr<ID3D12QueryHeap> m_queries;
         Microsoft::WRL::ComPtr<ID3D12Resource> m_readback;
+        bool m_calibrated = false;
+        UINT64 m_gpuOrigin = 0;
+        int64_t m_cpuOrigin = 0;
         UINT64 m_frequency = 0;
         std::shared_ptr<RhiGpuProfiler> m_profiler;
         RhiGpuTimings m_timings;

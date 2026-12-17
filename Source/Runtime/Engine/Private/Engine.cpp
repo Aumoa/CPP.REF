@@ -413,9 +413,12 @@ namespace libe
 #if !PLATFORM_ANDROID && !PLATFORM_IOS
     bool Engine::Tick()
     {
+        RhiFrameTimeline timeline;
         if (m_renderThread)
         {
-            m_renderThread->RethrowFailure();
+            timeline.InputWaitStart = RhiFrameTimeline::Now();
+            m_renderThread->WaitForInputCapacity();
+            timeline.InputWaitEnd = RhiFrameTimeline::Now();
         }
         const bool waitForEvents = m_waitForEvents && !(m_overlay && m_overlay->HasAdditionalWindows());
         // Wake on native input. Bound the idle wait for background work, render failures
@@ -448,12 +451,14 @@ namespace libe
             m_frameTimer.Reset();
         }
 
-        return TickWindow(surface, m_frameTimer.Advance(), m_application.ConsumeRedrawRequest());
+        return TickWindow(surface, m_frameTimer.Advance(), m_application.ConsumeRedrawRequest(), timeline);
     }
 #endif
 
-    bool Engine::TickWindow(const WindowSurface& surface, float deltaTime, bool forceRedraw)
+    bool Engine::TickWindow(const WindowSurface& surface, float deltaTime, bool forceRedraw,
+        RhiFrameTimeline timeline)
     {
+        timeline.GameStart = RhiFrameTimeline::Now();
         TickSimulation(deltaTime);
         if (!m_scene)
         {
@@ -478,6 +483,7 @@ namespace libe
         m_isIdle = !frame && !presentedAdditional;
         if (frame)
         {
+            frame->Timeline = timeline;
             SubmitWindowFrame(m_renderer, std::move(*frame));
         }
         return true;
@@ -727,7 +733,7 @@ namespace libe
 
     void WindowRenderer::RecordFrame(RhiFrame& target, const RenderFrameData& frame)
     {
-        target.SetGpuProfiler(m_gpuProfiler);
+        target.SetGpuProfiler(m_gpuProfiler, frame.Timeline);
         m_staticMeshRenderer.RemoveExpiredMeshes();
 
         if (!frame.Views.empty())

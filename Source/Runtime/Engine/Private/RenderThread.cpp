@@ -28,6 +28,7 @@ namespace libe
 
     void RenderThread::Submit(WindowRenderer& renderer, RenderFrameData frame)
     {
+        frame.Timeline.HandoffStart = RhiFrameTimeline::Now();
         std::unique_lock lock(m_mutex);
         while (m_pending && !m_failure)
         {
@@ -38,6 +39,7 @@ namespace libe
             std::rethrow_exception(m_failure);
         }
 
+        frame.Timeline.HandoffEnd = RhiFrameTimeline::Now();
         m_pending.emplace(Submission
         {
             &renderer,
@@ -59,9 +61,17 @@ namespace libe
         }
     }
 
-    void RenderThread::RethrowFailure()
+    void RenderThread::WaitForInputCapacity()
     {
-        const std::scoped_lock lock(m_mutex);
+        std::unique_lock lock(m_mutex);
+#if PLATFORM_WINDOWS
+        // Sample input after backpressure instead of letting a captured frame
+        // age behind both the active renderer and a full handoff queue.
+        while (m_pending && m_active && !m_failure)
+        {
+            WaitForProgress(lock);
+        }
+#endif
         if (m_failure)
         {
             std::rethrow_exception(m_failure);
@@ -99,6 +109,9 @@ namespace libe
 
             {
                 auto frame = std::move(*m_pending);
+                // Timestamp dequeue under the lock, before the next handoff can
+                // race ahead of the awakened worker on a busy system.
+                frame.Frame.Timeline.RenderStart = RhiFrameTimeline::Now();
                 m_active = frame.Renderer;
                 m_pending.reset();
                 lock.unlock();
